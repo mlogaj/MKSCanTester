@@ -177,6 +177,10 @@ pub struct MoveOpts {
     /// Enable the motor (`F3 01`) before starting.
     #[arg(long)]
     pub enable: bool,
+    /// Stop the move after this many seconds by sending the same command with speed 0
+    /// (decelerates with `--acc`; manual 11.1.2 / 11.2.2). For verifying stop behaviour.
+    #[arg(long, value_name = "SECONDS")]
+    pub stop_after: Option<f64>,
 }
 
 /// Parses `125k`, `250k`, `500k`, `1M` (also `1000k`, `500000`).

@@ -171,6 +171,23 @@ pub fn status(c: &mut Client<'_>, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+/// The stop form of a position move: the same command with speed 0 (manual 11.1.2, 11.2.2).
+fn position_stop(cmd: &Command, acc: u8) -> Command {
+    match *cmd {
+        Command::MoveRelativePulses { dir, .. } => Command::MoveRelativePulses {
+            dir,
+            speed: 0,
+            acc,
+            pulses: 0,
+        },
+        _ => Command::MoveAbsolutePulses {
+            speed: 0,
+            acc,
+            position: 0,
+        },
+    }
+}
+
 /// Shown for values the firmware does not answer.
 const NOT_SUPPORTED: &str = "n/a (no reply – not supported by this firmware?)";
 
@@ -385,7 +402,27 @@ pub fn move_to(c: &mut Client<'_>, out: &mut dyn Write, target: &MoveTarget) -> 
             opts.acc
         )?;
         let status = match first {
-            MotionStatus::Started => c.wait_motion_final(cmd.code(), max_wait)?,
+            MotionStatus::Started => match opts.stop_after {
+                None => c.wait_motion_final(cmd.code(), max_wait)?,
+                Some(secs) => {
+                    let after = duration_secs("--stop-after", secs)?;
+                    match c.wait_motion_final(cmd.code(), after) {
+                        Ok(status) => status,
+                        Err(e)
+                            if matches!(
+                                e.downcast_ref::<CliError>(),
+                                Some(CliError::NoReply { .. })
+                            ) =>
+                        {
+                            let stop = position_stop(&cmd, opts.acc);
+                            writeln!(out, "Stopping after {secs} s ({}) …", stop.name())?;
+                            c.send(&stop)?;
+                            c.wait_motion_final(cmd.code(), max_wait)?
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            },
             MotionStatus::SyncReceived => {
                 writeln!(out, "Stored in sync mode; waiting for sync execute (4BH).")?;
                 return Ok(());

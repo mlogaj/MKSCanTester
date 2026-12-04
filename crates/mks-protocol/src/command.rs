@@ -346,7 +346,7 @@ impl Command {
     /// Command stopping speed mode with deceleration `acc` (`acc = 0`: immediately).
     pub fn stop_speed_mode(acc: u8) -> Self {
         Command::SpeedMode {
-            dir: Direction::Ccw,
+            dir: Direction::Cw, // direction bit 0 as in the manual example (10.2)
             speed: 0,
             acc,
             run_time: None,

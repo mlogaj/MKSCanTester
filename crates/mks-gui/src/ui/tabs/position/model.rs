@@ -269,7 +269,7 @@ pub fn plan(spec: &MoveSpec, microstep: Microstep) -> Result<PlannedMove, PlanEr
 pub fn stop_command(command: &Command, acc: u8) -> Option<Command> {
     Some(match command {
         Command::MoveRelativePulses { .. } => Command::MoveRelativePulses {
-            dir: Direction::Ccw,
+            dir: Direction::Cw, // direction bit 0 as in the manual example (11.1.2)
             speed: 0,
             acc,
             pulses: 0,
@@ -480,7 +480,7 @@ mod tests {
         .expect("valid");
         assert_eq!(
             p.command.encode(1).map(|f| f.data().to_vec()),
-            Ok(vec![0xFD, 0x01, 0x40, 0x02, 0x00, 0xFA, 0x00, 0x3B])
+            Ok(vec![0xFD, 0x81, 0x40, 0x02, 0x00, 0xFA, 0x00, 0xBB])
         );
     }
 
@@ -657,10 +657,11 @@ mod tests {
                 assert!(stop.is_motion());
             }
         }
-        // Manual 11.1.2, 11.2.2, 11.3.2, 11.4.2 example frames (acc 4 / acc 0).
+        // Manual 11.1.2, 11.2.2, 11.3.2, 11.4.2 example frames (acc 4 / acc 0); the FD
+        // example has direction bit 0, which is CW (verified on hardware).
         let frame = |c: Command| c.encode(1).map(|f| f.data().to_vec());
         let fd = Command::MoveRelativePulses {
-            dir: Direction::Cw,
+            dir: Direction::Ccw,
             speed: 1,
             acc: 1,
             pulses: 1,

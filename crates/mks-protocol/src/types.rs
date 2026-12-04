@@ -13,15 +13,17 @@ use crate::error::EncodeError;
 /// The wire encoding differs between commands, therefore this type has no single
 /// `as u8` value; the encoding is done per command:
 ///
-/// * motion commands `F6H`/`FDH` (bit 7 of byte 2): `0` = CCW, `1` = CW
-///   (manual 10.1 / 11.1.1, *"dir: the value range is 0/1 (CCW/CW)"*),
+/// * motion commands `F6H`/`FDH` (bit 7 of byte 2): `0` = CW, `1` = CCW,
 /// * `86H` (pulse-interface direction), `90H` (home direction) and `9AH`
 ///   (single-turn home direction): `0` = CW, `1` = CCW.
 ///
 /// The read-speed command `32H` reports CCW as a positive and CW as a negative rpm.
 ///
-/// Note: the manual is not fully consistent – the example in 11.1.3 calls a `FDH`
-/// move with bit 7 = 0 "clockwise". The field definitions above are used here.
+/// The manual is not consistent here: the field definitions in 10.1 / 11.1.1 say
+/// *"dir: 0/1 (CCW/CW)"*, while the example in 11.1.3 calls bit 7 = 0 "clockwise".
+/// Verified on real hardware (SERVO57D_CAN, firmware 1.0.6): with bit 7 = 1 the encoder
+/// value (`31H`) increases and `32H` reports a positive speed, i.e. counter-clockwise by the
+/// `32H` definition. So bit 7 = 0 is CW and 1 is CCW – the same as `86H`/`90H`/`9AH`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     /// Clockwise.
@@ -31,19 +33,20 @@ pub enum Direction {
 }
 
 impl Direction {
-    /// Encoding used by the motion commands `F6H`/`FDH` (value of bit 7): CCW = 0, CW = 1.
+    /// Encoding used by the motion commands `F6H`/`FDH` (value of bit 7): CW = 0, CCW = 1
+    /// (verified on hardware, see the type docs).
     pub(crate) fn motion_bit(self) -> u8 {
         match self {
-            Direction::Ccw => 0,
-            Direction::Cw => 1,
+            Direction::Cw => 0,
+            Direction::Ccw => 1,
         }
     }
 
     pub(crate) fn from_motion_bit(bit: u8) -> Self {
         if bit == 0 {
-            Direction::Ccw
-        } else {
             Direction::Cw
+        } else {
+            Direction::Ccw
         }
     }
 

@@ -158,18 +158,18 @@ fn manual_speed_mode() {
         run_time: None,
     };
     // 10.1
-    assert_manual("01 F6 01 40 02 3A", speed(Direction::Ccw, 320, 2));
-    assert_manual("01 F6 81 40 02 BA", speed(Direction::Cw, 320, 2));
+    assert_manual("01 F6 01 40 02 3A", speed(Direction::Cw, 320, 2));
+    assert_manual("01 F6 81 40 02 BA", speed(Direction::Ccw, 320, 2));
     // 10.4
-    assert_manual("01 F6 01 2C 02 26", speed(Direction::Ccw, 300, 2));
+    assert_manual("01 F6 01 2C 02 26", speed(Direction::Cw, 300, 2));
     // 12.3.3
-    assert_manual("01 F6 02 80 02 7B", speed(Direction::Ccw, 640, 2));
+    assert_manual("01 F6 02 80 02 7B", speed(Direction::Cw, 640, 2));
     // 10.2 stop
     assert_manual("01 F6 00 00 02 F9", Command::stop_speed_mode(2));
     assert_manual("01 F6 00 00 00 F7", Command::stop_speed_mode(0));
     // Timed run (layout from 10.1, no example in the manual).
     let cmd = Command::SpeedMode {
-        dir: Direction::Cw,
+        dir: Direction::Ccw,
         speed: 100,
         acc: 5,
         run_time: Some(500),
@@ -189,41 +189,41 @@ fn manual_position_commands() {
     // 11.1.1
     assert_manual(
         "01 FD 01 40 02 00 FA 00 3B",
-        rel(Direction::Ccw, 0x140, 2, 0xFA00),
+        rel(Direction::Cw, 0x140, 2, 0xFA00),
     );
     assert_manual(
         "01 FD 81 40 02 00 FA 00 BB",
-        rel(Direction::Cw, 0x140, 2, 0xFA00),
+        rel(Direction::Ccw, 0x140, 2, 0xFA00),
     );
     // 11.1.3
     assert_manual(
         "01 FD 01 2C 02 04 E2 00 13",
-        rel(Direction::Ccw, 300, 2, 320_000),
+        rel(Direction::Cw, 300, 2, 320_000),
     );
-    assert_manual("01 FD 00 00 02 00 00 00 00", rel(Direction::Ccw, 0, 2, 0));
+    assert_manual("01 FD 00 00 02 00 00 00 00", rel(Direction::Cw, 0, 2, 0));
     // 11.1.2
-    assert_manual("01 FD 00 00 04 00 00 00 02", rel(Direction::Ccw, 0, 4, 0));
+    assert_manual("01 FD 00 00 04 00 00 00 02", rel(Direction::Cw, 0, 4, 0));
     // 8.3 / 8.4
     assert_manual(
         "01 FD 81 2C 02 7F 00 00 2C",
-        rel(Direction::Cw, 300, 2, 0x7F_0000),
+        rel(Direction::Ccw, 300, 2, 0x7F_0000),
     );
     assert_manual(
         "01 FD 01 2C 02 7F 00 00 AC",
-        rel(Direction::Ccw, 300, 2, 0x7F_0000),
+        rel(Direction::Cw, 300, 2, 0x7F_0000),
     );
     // 5.2.15 group / broadcast IDs, 12.1, 12.2, 12.3.3
     assert_manual(
         "51 FD 01 2C 64 00 0C 80 6B",
-        rel(Direction::Ccw, 300, 100, 3200),
+        rel(Direction::Cw, 300, 100, 3200),
     );
     assert_manual(
         "00 FD 01 2C 02 00 0C 80 B8",
-        rel(Direction::Ccw, 300, 2, 3200),
+        rel(Direction::Cw, 300, 2, 3200),
     );
     assert_manual(
         "02 FD 80 64 02 04 E2 00 CB",
-        rel(Direction::Cw, 100, 2, 320_000),
+        rel(Direction::Ccw, 100, 2, 320_000),
     );
 
     let abs = |speed, acc, position| Command::MoveAbsolutePulses {

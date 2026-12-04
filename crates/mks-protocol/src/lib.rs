@@ -35,7 +35,7 @@
 //! use mks_protocol::{Command, Direction, Frame, Response};
 //!
 //! let frame = Command::MoveRelativePulses {
-//!     dir: Direction::Ccw,
+//!     dir: Direction::Cw,
 //!     speed: 0x140,
 //!     acc: 2,
 //!     pulses: 0xFA00,
