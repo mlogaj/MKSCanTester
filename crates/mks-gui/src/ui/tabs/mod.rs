@@ -16,7 +16,7 @@ mod configuration;
 mod control;
 mod homing;
 mod placeholder;
-mod position;
+pub mod position;
 mod sequences;
 
 /// Identifies a tab; persisted as the selected tab.
@@ -116,6 +116,7 @@ impl Tabs {
     /// ones). Placeholder tabs ignore it.
     pub fn on_event(&mut self, event: &WorkerEvent) {
         self.can_log.on_event(event);
+        self.position.on_event(event);
     }
 }
 
