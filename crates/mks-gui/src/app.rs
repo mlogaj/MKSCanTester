@@ -16,7 +16,7 @@ use crate::connection::{ConnectionSettings, Interface};
 use crate::settings::Settings;
 use crate::telemetry::Poller;
 use crate::ui;
-use crate::ui::tabs::{TabContext, Tabs};
+use crate::ui::tabs::{Tab, TabContext, Tabs};
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
 
 /// Environment variable for connecting to the simulator at startup (see module docs).
@@ -96,8 +96,29 @@ impl App {
             tabs: Tabs::default(),
         };
         app.refresh_ports();
+        app.select_tab_from_env();
         app.autoconnect_from_env();
         app
+    }
+
+    /// Handles `MKS_GUI_TAB=<tab>` (debug builds only): selects a tab by title,
+    /// e.g. `can_log`, `control`. Used for manual testing and headless screenshots.
+    fn select_tab_from_env(&mut self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let Ok(wanted) = std::env::var("MKS_GUI_TAB") else {
+            return;
+        };
+        let normalize = |s: &str| s.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        let wanted = normalize(&wanted);
+        match Tab::ALL
+            .into_iter()
+            .find(|t| normalize(t.title()) == wanted)
+        {
+            Some(tab) => self.settings.selected_tab = tab,
+            None => tracing::warn!("MKS_GUI_TAB: unknown tab '{wanted}'"),
+        }
     }
 
     /// Handles [`AUTOCONNECT_ENV`]: connects to the simulator if it is set to `sim`.
