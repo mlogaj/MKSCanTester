@@ -4,11 +4,13 @@
 //! * [`worker`] – communication thread that owns the CAN transport
 //! * [`connection`] – interface selection and the transport factory
 //! * [`settings`] – persisted UI settings
+//! * [`scan`] – bus scan and motor discovery (#7)
 //! * [`telemetry`] – live motor telemetry and the status poller (#8)
 //! * [`ui`] – the areas of the main window
 
 pub mod app;
 pub mod connection;
+pub mod scan;
 pub mod settings;
 pub mod telemetry;
 pub mod ui;

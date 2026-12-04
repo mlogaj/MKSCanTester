@@ -7,6 +7,7 @@ use can_transport::Bitrate;
 use serde::{Deserialize, Serialize};
 
 use crate::connection::Interface;
+use crate::scan::ScanConfig;
 use crate::telemetry::{
     COMM_TIMEOUT_RANGE_MS, DEFAULT_COMM_TIMEOUT_MS, DEFAULT_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS,
     MIN_POLL_INTERVAL_MS, PollConfig, PositionUnit,
@@ -39,6 +40,8 @@ pub struct Settings {
     pub comm_timeout_ms: u32,
     /// Unit of the position shown in the status panel.
     pub position_unit: PositionUnit,
+    /// Parameters of the bus scan (#7).
+    pub scan: ScanConfig,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
             comm_timeout_ms: DEFAULT_COMM_TIMEOUT_MS,
             position_unit: PositionUnit::default(),
+            scan: ScanConfig::default(),
         }
     }
 }
@@ -104,6 +108,7 @@ impl Settings {
         self.comm_timeout_ms = self
             .comm_timeout_ms
             .clamp(*COMM_TIMEOUT_RANGE_MS.start(), *COMM_TIMEOUT_RANGE_MS.end());
+        self.scan = self.scan.sanitized();
         self
     }
 }
