@@ -99,48 +99,57 @@ pub fn status(c: &mut Client<'_>, out: &mut dyn Write) -> Result<()> {
         Response::Version(v) => v.to_string(),
         other => other.to_string(),
     };
-    let enabled = match c.request(&Command::ReadEnable)? {
-        Response::Enabled(e) => yes_no(e).to_owned(),
-        other => other.to_string(),
+    let enabled = match optional(c, &Command::ReadEnable)? {
+        Some(Response::Enabled(e)) => yes_no(e).to_owned(),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let motor = match c.request(&Command::ReadMotorStatus)? {
-        Response::MotorStatus(s) => s.to_string(),
-        other => other.to_string(),
+    let motor = match optional(c, &Command::ReadMotorStatus)? {
+        Some(Response::MotorStatus(s)) => s.to_string(),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let stalled = match c.request(&Command::ReadStall)? {
-        Response::Stalled(s) => yes_no(s).to_owned(),
-        other => other.to_string(),
+    let stalled = match optional(c, &Command::ReadStall)? {
+        Some(Response::Stalled(s)) => yes_no(s).to_owned(),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let speed = match c.request(&Command::ReadSpeed)? {
-        Response::Speed(rpm) => format!("{rpm} rpm"),
-        other => other.to_string(),
+    let speed = match optional(c, &Command::ReadSpeed)? {
+        Some(Response::Speed(rpm)) => format!("{rpm} rpm"),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let encoder = match c.request(&Command::ReadEncoderAddition)? {
-        Response::EncoderAddition(v) => format!(
+    let encoder = match optional(c, &Command::ReadEncoderAddition)? {
+        Some(Response::EncoderAddition(v)) => format!(
             "{v} counts ({:.4} rev, {:.2}°)",
             units::encoder_to_revs(v),
             units::encoder_to_degrees(v)
         ),
-        other => other.to_string(),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let pulses = match c.request(&Command::ReadPulses)? {
-        Response::Pulses(p) => p.to_string(),
-        other => other.to_string(),
+    let pulses = match optional(c, &Command::ReadPulses)? {
+        Some(Response::Pulses(p)) => p.to_string(),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let angle = match c.request(&Command::ReadAngleError)? {
-        Response::AngleError(e) => format!("{e} ({:.3}°)", units::angle_error_to_degrees(e)),
-        other => other.to_string(),
+    let angle = match optional(c, &Command::ReadAngleError)? {
+        Some(Response::AngleError(e)) => format!("{e} ({:.3}°)", units::angle_error_to_degrees(e)),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let io = match c.request(&Command::ReadIo)? {
-        Response::Io(s) => s.to_string(),
-        other => other.to_string(),
+    let io = match optional(c, &Command::ReadIo)? {
+        Some(Response::Io(s)) => s.to_string(),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
-    let power = match c.request(&Command::ReadVoltageCurrent)? {
-        Response::VoltageCurrent {
+    let power = match optional(c, &Command::ReadVoltageCurrent)? {
+        Some(Response::VoltageCurrent {
             millivolts,
             milliamps,
-        } => format!("{:.2} V, {milliamps} mA", f64::from(millivolts) / 1000.0),
-        other => other.to_string(),
+        }) => format!("{:.2} V, {milliamps} mA", f64::from(millivolts) / 1000.0),
+        Some(other) => other.to_string(),
+        None => NOT_SUPPORTED.to_owned(),
     };
 
     writeln!(out, "Motor {} ({})", c.id(), c.describe_transport())?;
@@ -160,6 +169,25 @@ pub fn status(c: &mut Client<'_>, out: &mut dyn Write) -> Result<()> {
         writeln!(out, "  {:<14}{v}", format!("{k}:"))?;
     }
     Ok(())
+}
+
+/// Shown for values the firmware does not answer.
+const NOT_SUPPORTED: &str = "n/a (no reply – not supported by this firmware?)";
+
+/// Reads an optional status value: a missing reply (command not supported by this
+/// firmware, e.g. `38H` on firmware 1.0.6) yields `Ok(None)` instead of an error.
+fn optional(c: &mut Client<'_>, cmd: &Command) -> Result<Option<Response>> {
+    match c.request(cmd) {
+        Ok(r) => Ok(Some(r)),
+        Err(e) if matches!(e.downcast_ref::<CliError>(), Some(CliError::NoReply { .. })) => {
+            tracing::debug!(
+                "no reply to {} – not supported by this firmware?",
+                cmd.name()
+            );
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// `enable on|off`.

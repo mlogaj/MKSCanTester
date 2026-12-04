@@ -189,7 +189,7 @@ fn read_commands_at_rest() {
             assert!(v.calibrated());
             assert_eq!(v.hardware_name(), Some("S57D_CAN"));
             assert_eq!(v.firmware(), &[1, 0, 9]);
-            assert_eq!(v.boot(), 0x20);
+            assert_eq!(v.boot(), Some(0x20));
         }
         other => panic!("unexpected {other:?}"),
     }

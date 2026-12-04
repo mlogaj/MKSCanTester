@@ -201,7 +201,10 @@ fn result_row(ui: &mut egui::Ui, motor: &FoundMotor, active_id: u16) -> bool {
                     .map_or_else(|| format!("code {}", v.hardware()), str::to_owned),
             );
             let fw: Vec<String> = v.firmware().iter().map(|b| format!("{b:x}")).collect();
-            ui.label(format!("{} (boot {:#04x})", fw.join("."), v.boot()));
+            match v.boot() {
+                Some(boot) => ui.label(format!("{} (boot {boot:#04x})", fw.join("."))),
+                None => ui.label(fw.join(".")),
+            };
         }
         Err(e) => {
             ui.colored_label(DANGER, "invalid answer").on_hover_text(e);

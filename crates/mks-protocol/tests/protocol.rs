@@ -761,7 +761,7 @@ fn decode_version() {
             assert!(v.calibrated());
             assert_eq!(v.hardware_name(), Some("S57D_CAN"));
             assert_eq!(v.firmware(), &[1, 0, 9]);
-            assert_eq!(v.boot(), 0x20);
+            assert_eq!(v.boot(), Some(0x20));
             assert_eq!(
                 v.to_string(),
                 "hw S57D_CAN, fw 1.0.9, boot 0x20, calibrated"

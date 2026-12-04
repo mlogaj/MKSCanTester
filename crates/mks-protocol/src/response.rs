@@ -19,15 +19,17 @@ pub struct VersionInfo {
     hardware: u8,
     firmware: [u8; 3],
     firmware_len: u8,
-    boot: u8,
+    boot: Option<u8>,
 }
 
-// TODO(verify): the layout table of 5.1.11 (manual V1.0.9) is inconsistent: it shows
-// "Bytes 3-4 firmVer[3]", "Byte5 bootVer" and "DLC 5". This decoder accepts 1..=3
-// firmware bytes between the cal/hardware byte and the trailing boot-version byte.
+// The layout table of 5.1.11 (manual V1.0.9) is inconsistent: it shows "Bytes 3-4
+// firmVer[3]", "Byte5 bootVer" and "DLC 5". Verified on real hardware (SERVO57D_CAN,
+// firmware 1.0.6): the reply is `40 14 01 00 06 CRC`, i.e. three firmware bytes and no
+// boot-version byte. Decoding: 3 bytes after the cal/hardware byte = firmware only;
+// 4 bytes = firmware + boot version; 2 bytes = 1 firmware byte + boot version.
 impl VersionInfo {
     /// Creates version info; `firmware` must have 1..=3 bytes and `hardware` fits 4 bits.
-    pub fn new(calibrated: bool, hardware: u8, firmware: &[u8], boot: u8) -> Option<Self> {
+    pub fn new(calibrated: bool, hardware: u8, firmware: &[u8], boot: Option<u8>) -> Option<Self> {
         if firmware.is_empty() || firmware.len() > 3 || hardware > 0x0F {
             return None;
         }
@@ -73,8 +75,9 @@ impl VersionInfo {
         &self.firmware[..usize::from(self.firmware_len).min(3)]
     }
 
-    /// Boot loader version byte (`0x10` = RS485 boot loader, `0x20` = CAN boot loader).
-    pub fn boot(&self) -> u8 {
+    /// Boot loader version byte (`0x10` = RS485 boot loader, `0x20` = CAN boot loader),
+    /// if the firmware sends it (firmware 1.0.6 does not).
+    pub fn boot(&self) -> Option<u8> {
         self.boot
     }
 }
@@ -92,10 +95,12 @@ impl fmt::Display for VersionInfo {
             }
             write!(f, "{b:x}")?;
         }
+        if let Some(boot) = self.boot {
+            write!(f, ", boot {boot:#04x}")?;
+        }
         write!(
             f,
-            ", boot {:#04x}, {}",
-            self.boot,
+            ", {}",
             if self.calibrated {
                 "calibrated"
             } else {
@@ -345,17 +350,20 @@ impl Response {
                         len: n + 1,
                     });
                 }
+                // 3 bytes: firmware only (verified on hardware, fw 1.0.6);
+                // 2 or 4 bytes: firmware followed by the boot-version byte.
+                let fw_len = if n == 3 { 3 } else { n - 1 };
                 let mut fw = [0u8; 3];
-                for slot in fw.iter_mut().take(n - 1) {
+                for slot in fw.iter_mut().take(fw_len) {
                     *slot = r.u8()?;
                 }
-                let boot = r.u8()?;
+                let boot = if n == 3 { None } else { Some(r.u8()?) };
                 R::Version(VersionInfo {
                     calibrated: (b >> 4) != 0,
                     hardware: b & 0x0F,
                     firmware: fw,
-                    // n - 1 is 1..=3.
-                    firmware_len: (n - 1) as u8,
+                    // fw_len is 1..=3.
+                    firmware_len: fw_len as u8,
                     boot,
                 })
             }
