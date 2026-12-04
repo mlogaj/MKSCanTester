@@ -1783,7 +1783,11 @@ dependencies = [
 name = "mks-gui"
 version = "0.1.0"
 dependencies = [
+ "can-transport",
+ "crossbeam-channel",
  "eframe",
+ "mks-protocol",
+ "serde",
  "tracing",
  "tracing-subscriber",
 ]

@@ -1,0 +1,126 @@
+//! The tabs of the central area.
+//!
+//! Each tab lives in its own module with a state struct offering
+//! `fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut TabContext<'_>)`. Tabs that need bus
+//! traffic (CAN log, charts, …) get every [`WorkerEvent`] through [`Tabs::on_event`].
+
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+
+use crate::worker::{WorkerEvent, WorkerHandle};
+
+mod can_log;
+mod charts;
+mod configuration;
+mod control;
+mod homing;
+mod placeholder;
+mod position;
+mod sequences;
+
+/// Identifies a tab; persisted as the selected tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Tab {
+    /// Enable, jog, speed mode (#9).
+    #[default]
+    Control,
+    /// Relative/absolute moves (#10).
+    Position,
+    /// Driver parameters and profiles (#13).
+    Configuration,
+    /// Homing, zero, calibration (#14).
+    Homing,
+    /// Live charts (#15).
+    Charts,
+    /// Demo sequences (#16).
+    Sequences,
+    /// CAN traffic log and raw sender (#11).
+    CanLog,
+}
+
+impl Tab {
+    /// All tabs in display order.
+    pub const ALL: [Tab; 7] = [
+        Tab::Control,
+        Tab::Position,
+        Tab::Configuration,
+        Tab::Homing,
+        Tab::Charts,
+        Tab::Sequences,
+        Tab::CanLog,
+    ];
+
+    /// Title shown in the tab bar.
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Control => "Control",
+            Tab::Position => "Position",
+            Tab::Configuration => "Configuration",
+            Tab::Homing => "Homing",
+            Tab::Charts => "Charts",
+            Tab::Sequences => "Sequences",
+            Tab::CanLog => "CAN Log",
+        }
+    }
+}
+
+/// What a tab may use from the application while it is shown.
+#[derive(Debug)]
+pub struct TabContext<'a> {
+    /// `true` while a transport is open; motion controls must be disabled otherwise.
+    pub connected: bool,
+    /// Selected motor CAN ID.
+    pub motor_id: u16,
+    /// Communication worker for sending commands and requests.
+    pub worker: &'a mut WorkerHandle,
+}
+
+impl TabContext<'_> {
+    /// `true` while a transport is open; motion controls must be disabled otherwise.
+    pub fn is_connected(&self) -> bool {
+        self.connected
+    }
+}
+
+/// State of all tabs (kept while another tab is shown).
+#[derive(Debug, Default)]
+pub struct Tabs {
+    control: control::ControlTab,
+    position: position::PositionTab,
+    configuration: configuration::ConfigurationTab,
+    homing: homing::HomingTab,
+    charts: charts::ChartsTab,
+    sequences: sequences::SequencesTab,
+    can_log: can_log::CanLogTab,
+}
+
+impl Tabs {
+    /// Shows the selected tab.
+    pub fn show(&mut self, ui: &mut egui::Ui, tab: Tab, ctx: &mut TabContext<'_>) {
+        match tab {
+            Tab::Control => self.control.ui(ui, ctx),
+            Tab::Position => self.position.ui(ui, ctx),
+            Tab::Configuration => self.configuration.ui(ui, ctx),
+            Tab::Homing => self.homing.ui(ui, ctx),
+            Tab::Charts => self.charts.ui(ui, ctx),
+            Tab::Sequences => self.sequences.ui(ui, ctx),
+            Tab::CanLog => self.can_log.ui(ui, ctx),
+        }
+    }
+
+    /// Forwards a worker event to the tabs that consume bus traffic (all tabs, also hidden
+    /// ones). Placeholder tabs ignore it.
+    pub fn on_event(&mut self, event: &WorkerEvent) {
+        self.can_log.on_event(event);
+    }
+}
+
+/// Draws the tab selector.
+pub fn tab_bar(ui: &mut egui::Ui, selected: &mut Tab) {
+    ui.horizontal(|ui| {
+        for tab in Tab::ALL {
+            let text = egui::RichText::new(tab.title()).size(15.0);
+            ui.selectable_value(selected, tab, text);
+        }
+    });
+}
