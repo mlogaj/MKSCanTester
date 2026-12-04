@@ -1,0 +1,218 @@
+//! Top bar: interface, port, bitrate, Connect/Disconnect, motor ID and the global STOP.
+
+use can_transport::Bitrate;
+use can_transport::slcan::PortInfo;
+use eframe::egui::{self, Align, Layout, RichText};
+
+use super::DANGER;
+use crate::app::{App, ConnectionState};
+use crate::connection::Interface;
+use crate::settings::MAX_MOTOR_ID;
+
+/// Shows the top bar.
+pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    egui::Panel::top("top_bar").show(ui, |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            // Lay out from the right first so STOP always stays visible.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                stop_button(ui, app);
+                ui.separator();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    connection_controls(ui, app);
+                    ui.separator();
+                    motor_id(ui, app);
+                });
+            });
+        });
+        ui.add_space(4.0);
+    });
+}
+
+/// Shows a red banner while the last connection ended with an error.
+pub fn show_connection_lost_banner(ui: &mut egui::Ui, app: &mut App) {
+    let Some(reason) = app.connection_lost.clone() else {
+        return;
+    };
+    let frame = egui::Frame::default()
+        .fill(DANGER)
+        .inner_margin(egui::Margin::symmetric(8, 6));
+    egui::Panel::top("connection_lost")
+        .frame(frame)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Connection lost / failed: {reason}"))
+                        .color(egui::Color32::WHITE)
+                        .strong(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Dismiss").clicked() {
+                        app.connection_lost = None;
+                    }
+                });
+            });
+        });
+}
+
+fn connection_controls(ui: &mut egui::Ui, app: &mut App) {
+    let editable = !app.is_busy_or_connected();
+    ui.add_enabled_ui(editable, |ui| {
+        interface_selector(ui, app);
+        port_selector(ui, app);
+        bitrate_selector(ui, app);
+    });
+    connect_button(ui, app);
+}
+
+fn interface_selector(ui: &mut egui::Ui, app: &mut App) {
+    ui.label("Interface");
+    egui::ComboBox::from_id_salt("interface")
+        .selected_text(app.settings.interface.label())
+        .width(150.0)
+        .show_ui(ui, |ui| {
+            for interface in Interface::ALL {
+                interface_entry(ui, &mut app.settings.interface, interface);
+            }
+        });
+}
+
+/// One interface entry; unavailable interfaces are shown disabled with the reason.
+fn interface_entry(ui: &mut egui::Ui, selected: &mut Interface, interface: Interface) {
+    let label = match interface.unavailable_reason() {
+        Some(reason) => format!("{} ({reason})", interface.label()),
+        None => interface.label().to_owned(),
+    };
+    let response = ui.add_enabled(
+        interface.is_available(),
+        egui::Button::selectable(*selected == interface, label),
+    );
+    if response.clicked() {
+        *selected = interface;
+    }
+}
+
+fn port_selector(ui: &mut egui::Ui, app: &mut App) {
+    let uses_port = app.settings.interface.uses_serial_port();
+    ui.add_enabled_ui(uses_port, |ui| {
+        ui.label("Port");
+        egui::ComboBox::from_id_salt("port")
+            .selected_text(selected_port_text(app))
+            .width(220.0)
+            .show_ui(ui, |ui| port_entries(ui, app));
+        if ui
+            .button("Refresh")
+            .on_hover_text("Refresh the serial port list")
+            .clicked()
+        {
+            app.refresh_ports();
+        }
+    });
+}
+
+fn selected_port_text(app: &App) -> String {
+    let Some(name) = app.settings.port.as_deref() else {
+        return "– none –".to_owned();
+    };
+    match app.ports.ports.iter().find(|p| p.name == name) {
+        Some(port) if port.likely_canable => canable_label(port),
+        Some(port) => port.label(),
+        None => format!("{name} (not found)"),
+    }
+}
+
+/// Label of a port detected as CANable.
+fn canable_label(port: &PortInfo) -> String {
+    format!("{} [CANable]", port.label())
+}
+
+fn port_entries(ui: &mut egui::Ui, app: &mut App) {
+    if let Some(error) = &app.ports.error {
+        ui.colored_label(DANGER, error);
+    }
+    if app.ports.ports.is_empty() {
+        ui.weak("No serial ports found");
+    }
+    for port in &app.ports.ports {
+        let text = if port.likely_canable {
+            RichText::new(canable_label(port)).strong()
+        } else {
+            RichText::new(port.label())
+        };
+        let selected = app.settings.port.as_deref() == Some(port.name.as_str());
+        let response = ui.add(egui::Button::selectable(selected, text));
+        let response = if port.likely_canable {
+            response.on_hover_text("Detected as CANable (slcan firmware)")
+        } else {
+            response
+        };
+        if response.clicked() {
+            app.settings.port = Some(port.name.clone());
+        }
+    }
+}
+
+fn bitrate_selector(ui: &mut egui::Ui, app: &mut App) {
+    ui.label("Bitrate");
+    let mut bitrate = app.settings.bitrate();
+    egui::ComboBox::from_id_salt("bitrate")
+        .selected_text(bitrate.to_string())
+        .width(60.0)
+        .show_ui(ui, |ui| {
+            for b in Bitrate::MKS_SUPPORTED {
+                ui.selectable_value(&mut bitrate, b, b.to_string());
+            }
+        });
+    app.settings.set_bitrate(bitrate);
+}
+
+fn connect_button(ui: &mut egui::Ui, app: &mut App) {
+    match app.connection {
+        ConnectionState::Disconnected => {
+            let response = ui.add_enabled(app.can_connect(), egui::Button::new("Connect"));
+            if response.clicked() {
+                app.connect();
+            }
+        }
+        ConnectionState::Connected { .. } => {
+            let response = ui
+                .button("Disconnect")
+                .on_hover_text("Sends an emergency stop to the motor, then closes the adapter");
+            if response.clicked() {
+                app.disconnect();
+            }
+        }
+        ConnectionState::Connecting => {
+            ui.add_enabled(false, egui::Button::new("Connecting…"));
+        }
+        ConnectionState::Disconnecting => {
+            ui.add_enabled(false, egui::Button::new("Disconnecting…"));
+        }
+    }
+}
+
+fn motor_id(ui: &mut egui::Ui, app: &mut App) {
+    ui.label("Motor ID");
+    ui.add(
+        egui::DragValue::new(&mut app.settings.motor_id)
+            .range(1..=MAX_MOTOR_ID)
+            .speed(0.1),
+    )
+    .on_hover_text("CAN ID of the motor (1–2047)");
+}
+
+fn stop_button(ui: &mut egui::Ui, app: &mut App) {
+    let text = RichText::new("STOP")
+        .size(22.0)
+        .strong()
+        .color(egui::Color32::WHITE);
+    let button = egui::Button::new(text)
+        .fill(DANGER)
+        .min_size(egui::vec2(120.0, 40.0));
+    let response = ui
+        .add(button)
+        .on_hover_text("Emergency stop of the selected motor (Esc)");
+    if response.clicked() {
+        app.emergency_stop();
+    }
+}

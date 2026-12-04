@@ -1,4 +1,4 @@
-//! MKS CAN Tester – desktop application.
+//! MKS CAN Tester – desktop application (startup only, see the `mks_gui` library).
 
 // Hide the console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -22,18 +22,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         APP_TITLE,
         options,
-        Box::new(|_cc| Ok(Box::<App>::default())),
+        Box::new(|cc| Ok(Box::new(mks_gui::App::new(cc)))),
     )
-}
-
-#[derive(Debug, Default)]
-struct App {}
-
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading(APP_TITLE);
-            ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-        });
-    }
 }
