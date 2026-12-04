@@ -15,6 +15,33 @@ Written in Rust with an [egui](https://github.com/emilk/egui) GUI.
 | `crates/mks-cli` | Command-line tool for hardware smoke tests (`mks-cli`) |
 | `crates/mks-gui` | Desktop application (`mks-can-tester`) |
 
+## Simulator
+
+`crates/mks-sim` simulates one or more SERVO57D drivers on an in-process virtual CAN bus
+(`can_transport::virtual_bus`), so the CLI, the GUI and tests can run without hardware.
+The application gets a `VirtualEndpoint`, which implements the same `CanTransport` trait
+as the real adapters:
+
+```rust
+use std::time::Duration;
+use can_transport::CanTransport;
+use mks_protocol::{Command, Response};
+
+let (sim, mut bus) = mks_sim::connect([1, 3]);   // motors on CAN IDs 1 and 3
+bus.send(&Command::Enable(true).encode(1)?)?;
+let reply = bus.recv(Duration::from_millis(100))?;
+
+// Inject faults at runtime: locked rotor, muted/dropped replies, bad CRC, delay.
+sim.handle().set_stall(1, true);
+sim.handle().update_faults(3, |f| f.response_delay = Duration::from_millis(50));
+```
+
+Simulated motors start in `SR_vFOC` (bus control), disabled, at position 0. They answer
+every command of `mks-protocol` as described in the MKS CAN manual V1.0.9 (motion status
+started → completed, acceleration ramps, homing, calibration, stall protection, `8CH`
+response modes, sync mode, broadcast/group IDs never answered). For deterministic tests,
+drive a `mks_sim::SimMotor` directly with `handle_frame(frame, now)` and `tick(now)`.
+
 ## Building
 
 Requires [rustup](https://rustup.rs). The toolchain is pinned in `rust-toolchain.toml`

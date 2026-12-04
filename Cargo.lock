@@ -1803,6 +1803,11 @@ dependencies = [
 [[package]]
 name = "mks-sim"
 version = "0.1.0"
+dependencies = [
+ "can-transport",
+ "mks-protocol",
+ "tracing",
+]
 
 [[package]]
 name = "moxcms"
