@@ -240,7 +240,8 @@ impl SimMotor {
             home_travel: COUNTS_PER_REV / 2.0,
             home_single: HomeState::Failed,
             home_state: HomeState::Failed,
-            inputs: (false, false),
+            // Inputs idle high: with the default home trigger level (low) the switches read "open".
+            inputs: (true, true),
             outputs: (false, false),
             auto_reports: Vec::new(),
             last_time: None,

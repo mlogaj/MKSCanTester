@@ -161,7 +161,7 @@ fn read_commands_at_rest() {
     assert_eq!(b.one(Command::ReadEncoderRaw), Response::EncoderRaw(0));
     assert_eq!(b.one(Command::ReadSpeed), Response::Speed(0));
     assert_eq!(b.one(Command::ReadPulses), Response::Pulses(0));
-    assert_eq!(b.one(Command::ReadIo), Response::Io(IoStatus { raw: 0 }));
+    assert_eq!(b.one(Command::ReadIo), Response::Io(IoStatus { raw: 0b11 }));
     assert_eq!(
         b.one(Command::ReadVoltageCurrent),
         Response::VoltageCurrent {

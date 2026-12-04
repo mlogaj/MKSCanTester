@@ -73,7 +73,7 @@ fn status_shows_all_values() {
         "Speed:        0 rpm",
         "Encoder:      0 counts (0.0000 rev, 0.00°)",
         "Angle error:",
-        "IO:           IN1=0",
+        "IO:           IN1=1 IN2=1",
         "Bus power:",
     ] {
         assert!(out.contains(key), "missing {key:?} in\n{out}");

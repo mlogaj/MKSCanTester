@@ -149,3 +149,7 @@ Set `RUST_LOG=debug` to enable verbose logging.
 ## Development
 
 Work is tracked in [GitHub issues](https://github.com/mlogaj/MKSCanTester/issues) grouped into milestones M0–M3.
+
+## License
+
+MIT – see [LICENSE](LICENSE).
