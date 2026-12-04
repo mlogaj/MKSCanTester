@@ -1,0 +1,20 @@
+name: 90-degree stepping
+description: >
+  Eight 90-degree steps (two full turns) with a pause after each step, then an
+  absolute move back to the start. The start position is made the zero point
+  first (92H).
+defaults:
+  speed: 300
+  acc: 240
+  unit: deg
+steps:
+  - enable
+  - set_zero
+  - loop:
+      count: 8
+      steps:
+        - move_rel: { distance: 90 }
+        - wait_complete: { timeout_ms: 5000 }
+        - wait: 500
+  - move_abs: { position: 0, speed: 600 }
+  - wait_complete: { timeout_ms: 10000 }

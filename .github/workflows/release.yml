@@ -1,0 +1,139 @@
+name: Release
+
+# Pushing a tag `v*` (e.g. `v0.1.0`) builds the release binaries for Windows and Linux and
+# publishes them as a GitHub Release with generated notes.
+# Running the workflow manually (Actions → Release → Run workflow) only builds the
+# packages and uploads them as workflow artifacts; nothing is released.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-latest
+            exe: .exe
+          # The oldest supported Ubuntu runner keeps the glibc requirement low.
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            exe: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libgtk-3-dev libudev-dev
+
+      # rust-toolchain.toml selects the toolchain.
+      - name: Show toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+
+      - name: Determine version
+        id: version
+        run: |
+          pkgid="$(cargo pkgid -p mks-gui)"
+          crate_version="${pkgid##*[#@]}"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            # The tag must match the version in Cargo.toml (shown in the About window).
+            if [[ "${version%%-*}" != "${crate_version%%-*}" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match the crate version $crate_version"
+              exit 1
+            fi
+          else
+            version="${crate_version}-dev.${GITHUB_SHA::7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: Build
+        run: cargo build --release --locked -p mks-gui -p mks-cli
+
+      - name: Test
+        run: cargo test --release --locked --workspace
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          name="mks-can-tester-${VERSION}-${{ matrix.name }}"
+          mkdir -p "dist/$name/sequences" "dist/$name/docs/images"
+          cp "target/release/mks-can-tester${EXE}" "target/release/mks-cli${EXE}" "dist/$name/"
+          cp README.md LICENSE CHANGELOG.md "dist/$name/"
+          cp crates/mks-gui/sequences/*.yaml "dist/$name/sequences/"
+          cp docs/*.md "dist/$name/docs/"
+          cp docs/images/*.png "dist/$name/docs/images/"
+          cd dist
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            archive="$name.zip"
+            7z a -tzip -bso0 "$archive" "$name"
+          else
+            archive="$name.tar.gz"
+            tar -czf "$archive" "$name"
+          fi
+          sha256sum "$archive" > "$archive.sha256"
+          cat "$archive.sha256"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/${{ steps.package.outputs.archive }}
+            dist/${{ steps.package.outputs.archive }}.sha256
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          cat *.sha256 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: MKS CAN Tester ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
