@@ -27,12 +27,12 @@ pub fn parse_hex_bytes(input: &str) -> Result<Vec<u8>, String> {
             bytes.push(hex_digit(digits.as_bytes()[0]));
             continue;
         }
-        if digits.len() % 2 != 0 {
+        if !digits.len().is_multiple_of(2) {
             return Err(format!(
                 "'{token}' has an odd number of hex digits; separate the bytes"
             ));
         }
-        for pair in digits.as_bytes().chunks_exact(2) {
+        for pair in digits.as_bytes().as_chunks::<2>().0 {
             bytes.push(hex_digit(pair[0]) << 4 | hex_digit(pair[1]));
         }
     }

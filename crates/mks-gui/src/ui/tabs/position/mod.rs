@@ -61,6 +61,14 @@ impl PositionTab {
         self.zero.on_event(event);
     }
 
+    /// Target (encoder counts) of the move running on `motor_id`, for the charts (#15).
+    pub fn active_target(&self, motor_id: u16) -> Option<i64> {
+        self.tracker
+            .current()
+            .filter(|m| m.motor_id == motor_id && m.phase.is_active())
+            .and_then(|m| m.target_counts)
+    }
+
     /// Shows the tab.
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut TabContext<'_>) {
         if self

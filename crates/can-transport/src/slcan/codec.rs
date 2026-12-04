@@ -338,9 +338,9 @@ fn decode_frame(
     };
 
     let mut data = [0u8; 8];
-    for (byte, pair) in data.iter_mut().zip(data_digits.chunks_exact(2)) {
+    for (byte, pair) in data.iter_mut().zip(data_digits.as_chunks::<2>().0) {
         // Two hex digits always fit into a u8.
-        *byte = parse_hex(pair).ok_or_else(invalid)? as u8;
+        *byte = parse_hex(pair.as_slice()).ok_or_else(invalid)? as u8;
     }
     let timestamp = if ts_digits.is_empty() {
         None

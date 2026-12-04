@@ -341,11 +341,9 @@ impl SimMotor {
         let id = frame.id();
         let direct = id == self.params.can_id;
         let addressed = direct || id == 0 || self.params.group_id == Some(id);
-        if addressed {
-            if let Ok(cmd) = Command::decode_with(frame, self.params.checksum_mode) {
-                self.last_rx = Some(now);
-                self.execute(cmd, now, direct);
-            }
+        if addressed && let Ok(cmd) = Command::decode_with(frame, self.params.checksum_mode) {
+            self.last_rx = Some(now);
+            self.execute(cmd, now, direct);
         }
         std::mem::take(&mut self.outbox)
     }
@@ -459,15 +457,15 @@ impl SimMotor {
         }
         self.last_time = Some(now);
 
-        if let Some((until, answer)) = self.calibrating {
-            if now >= until {
-                self.calibrating = None;
-                self.calibrated = true;
-                self.send_if(
-                    answer,
-                    &[code::CALIBRATE, CalibrationStatus::Success.as_byte()],
-                );
-            }
+        if let Some((until, answer)) = self.calibrating
+            && now >= until
+        {
+            self.calibrating = None;
+            self.calibrated = true;
+            self.send_if(
+                answer,
+                &[code::CALIBRATE, CalibrationStatus::Success.as_byte()],
+            );
         }
 
         if self.params.heartbeat_ms > 0 && self.is_moving() {
@@ -842,10 +840,8 @@ impl SimMotor {
             | C::ReadStall
             | C::ReadVersion
             | C::ReadMotorStatus => {
-                if answer {
-                    if let Some(p) = self.read_reply(c) {
-                        self.send(&p);
-                    }
+                if answer && let Some(p) = self.read_reply(c) {
+                    self.send(&p);
                 }
             }
             C::WriteIo { out1, out2 } => {

@@ -12,7 +12,7 @@ use crate::telemetry::{MotorTelemetry, RequestSink};
 use crate::worker::{WorkerEvent, WorkerHandle};
 
 mod can_log;
-mod charts;
+pub mod charts;
 mod configuration;
 mod control;
 pub mod homing;
@@ -124,8 +124,11 @@ impl Tabs {
     /// Shows the selected tab.
     ///
     /// Tabs that must react to being hidden get a call every frame they are not shown:
-    /// the Control tab stops a running jog there (#9).
+    /// the Control tab stops a running jog there (#9). The Charts tab is fed every frame
+    /// (plot cache and CSV recording, #15).
     pub fn show(&mut self, ui: &mut egui::Ui, tab: Tab, ctx: &mut TabContext<'_>) {
+        let target = self.position.active_target(ctx.motor_id);
+        self.charts.update(ctx.telemetry, target);
         if tab != Tab::Control {
             self.control.on_hidden(ctx);
         }

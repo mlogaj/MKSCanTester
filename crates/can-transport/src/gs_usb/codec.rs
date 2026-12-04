@@ -229,7 +229,7 @@ impl BtConst {
             b.brp_inc,
         ];
         let mut out = [0u8; BT_CONST_SIZE];
-        for (chunk, w) in out.chunks_exact_mut(4).zip(words) {
+        for (chunk, w) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             chunk.copy_from_slice(&w.to_le_bytes());
         }
         out
@@ -262,7 +262,7 @@ impl BitTiming {
             self.brp,
         ];
         let mut out = [0u8; BITTIMING_SIZE];
-        for (chunk, w) in out.chunks_exact_mut(4).zip(words) {
+        for (chunk, w) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             chunk.copy_from_slice(&w.to_le_bytes());
         }
         out

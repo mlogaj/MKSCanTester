@@ -448,10 +448,10 @@ impl Drop for GsUsbTransport {
         if self.writer.take().is_some_and(|h| h.join().is_err()) {
             tracing::error!("gs_usb writer thread panicked");
         }
-        if let Some(mut control) = self.control.take() {
-            if !self.shared.is_disconnected() {
-                stop_channel(control.0.as_mut(), self.channel);
-            }
+        if let Some(mut control) = self.control.take()
+            && !self.shared.is_disconnected()
+        {
+            stop_channel(control.0.as_mut(), self.channel);
         }
         self.shared.stop.store(true, Ordering::Release);
         if self.reader.take().is_some_and(|h| h.join().is_err()) {
@@ -1076,10 +1076,18 @@ mod tests {
         for i in 0..3 {
             t.send(&frame(i, &[])).expect("send");
         }
-        // Two frames fill the slots; the third waits until they expire.
-        match t.recv(LONG) {
-            Err(TransportError::Bus(msg)) => assert!(msg.contains("2 frame(s)"), "{msg}"),
-            other => panic!("expected bus error, got {other:?}"),
+        // Two frames fill the slots; the third waits until they expire. Under load the two
+        // slots may expire in different reader cycles and be reported as separate errors.
+        let mut reported = 0;
+        while reported < 2 {
+            match t.recv(LONG) {
+                Err(TransportError::Bus(msg)) => {
+                    let n = if msg.contains("2 frame(s)") { 2 } else { 1 };
+                    assert!(msg.contains("frame(s)"), "{msg}");
+                    reported += n;
+                }
+                other => panic!("expected bus error, got {other:?}"),
+            }
         }
         assert!(wait_until(|| mock.sent_frames().len() == 3));
         assert_eq!(t.stats().tx_lost, 2);

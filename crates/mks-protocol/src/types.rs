@@ -347,7 +347,7 @@ pub struct HoldCurrent(u8);
 impl HoldCurrent {
     /// Creates a holding current from a percentage (10, 20, …, 90).
     pub fn from_percent(percent: u8) -> Result<Self, EncodeError> {
-        if (10..=90).contains(&percent) && percent % 10 == 0 {
+        if (10..=90).contains(&percent) && percent.is_multiple_of(10) {
             Ok(HoldCurrent(percent / 10 - 1))
         } else {
             Err(EncodeError::out_of_range(
