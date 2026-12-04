@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 mks-protocol.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
+serialport.workspace = true
+crossbeam-channel.workspace = true
 
 [lints]
 workspace = true

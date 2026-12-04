@@ -1,14 +1,16 @@
 //! CAN transports behind the common [`CanTransport`] trait.
 //!
-//! Implementations (added by separate issues):
-//! * slcan – CANable with slcan firmware (virtual COM port)
-//! * gs_usb – CANable with candleLight firmware
-//! * virtual – in-process bus used by the simulator and tests
+//! Implementations (one module each):
+//! * [`slcan`] – CANable with slcan firmware (virtual COM port)
+//! * `gs_usb` – CANable with candleLight firmware (planned)
+//! * `virtual` – in-process bus used by the simulator and tests (planned)
 
 use std::fmt;
 use std::time::Duration;
 
 pub use mks_protocol::Frame;
+
+pub mod slcan;
 
 /// CAN bus bitrate.
 ///
