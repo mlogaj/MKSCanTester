@@ -8,7 +8,7 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use crate::motion::MotionSettings;
-use crate::telemetry::MotorTelemetry;
+use crate::telemetry::{MotorTelemetry, RequestSink};
 use crate::worker::{WorkerEvent, WorkerHandle};
 
 mod can_log;
@@ -97,6 +97,17 @@ impl TabContext<'_> {
     }
 }
 
+/// Something a tab asks the application to do (applied by `App` once per frame).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRequest {
+    /// Select another motor CAN ID (after the Configuration tab changed the CAN ID, #13).
+    SelectMotor(u16),
+    /// Use this bitrate for the next connection (after a CAN bitrate change, #13).
+    SetBitrate(can_transport::Bitrate),
+    /// Disconnect (stops the motors first).
+    Disconnect,
+}
+
 /// State of all tabs (kept while another tab is shown).
 #[derive(Debug, Default)]
 pub struct Tabs {
@@ -136,6 +147,22 @@ impl Tabs {
         self.can_log.on_event(event);
         self.position.on_event(event);
         self.homing.on_event(event);
+        self.configuration.on_event(event);
+    }
+
+    /// Runs the background work of the Configuration tab (parameter read/write queue,
+    /// microstep of `telemetry`) every frame and returns the requests of the tabs.
+    /// `ready` is `false` while other request traffic (bus scan) must not be disturbed.
+    pub fn tick(
+        &mut self,
+        connected: bool,
+        ready: bool,
+        motor_id: u16,
+        sink: &mut impl RequestSink,
+        telemetry: &mut MotorTelemetry,
+    ) -> Vec<AppRequest> {
+        self.configuration
+            .tick(connected, ready, motor_id, sink, telemetry)
     }
 }
 
