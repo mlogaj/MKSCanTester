@@ -7,12 +7,14 @@
 //! * [`scan`] – bus scan and motor discovery (#7)
 //! * [`telemetry`] – live motor telemetry and the status poller (#8)
 //! * [`motion`] – motion commands, result tracking and jog (#9, shared with #10)
+//! * [`sequence`] – demo sequences: YAML format, validation and player (#16)
 //! * [`ui`] – the areas of the main window
 
 pub mod app;
 pub mod connection;
 pub mod motion;
 pub mod scan;
+pub mod sequence;
 pub mod settings;
 pub mod telemetry;
 pub mod ui;

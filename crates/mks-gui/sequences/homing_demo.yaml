@@ -1,0 +1,18 @@
+name: Homing demo
+description: >
+  Returns to the home switch (91H, with the home parameters set in the Homing
+  tab), then visits 180 degrees and comes back to the new zero.
+defaults:
+  speed: 300
+  acc: 240
+  unit: deg
+steps:
+  - enable
+  - home
+  - wait_complete: { timeout_ms: 30000 }
+  - wait: 500
+  - move_abs: { position: 180 }
+  - wait_complete: { timeout_ms: 10000 }
+  - wait: 500
+  - move_abs: { position: 0 }
+  - wait_complete: { timeout_ms: 10000 }

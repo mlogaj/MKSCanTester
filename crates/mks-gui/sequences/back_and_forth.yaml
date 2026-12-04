@@ -1,0 +1,19 @@
+name: Back and forth
+description: >
+  One revolution forward and back again, three times, with a short pause at
+  each end. Ends where it started.
+defaults:
+  speed: 600
+  acc: 240
+  unit: rev
+steps:
+  - enable
+  - loop:
+      count: 3
+      steps:
+        - move_rel: { distance: 1 }
+        - wait_complete: { timeout_ms: 10000 }
+        - wait: 300
+        - move_rel: { distance: -1 }
+        - wait_complete: { timeout_ms: 10000 }
+        - wait: 300

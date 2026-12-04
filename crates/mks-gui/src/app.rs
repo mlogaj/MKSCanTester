@@ -262,22 +262,30 @@ impl App {
         if !self.is_connected() {
             return;
         }
+        let emergency_stop_ids = self.stop_targets();
+        self.tabs.abort_sequence("disconnected");
         self.connection = ConnectionState::Disconnecting;
-        self.worker.send(WorkerCommand::Disconnect {
-            emergency_stop_ids: self.stop_targets(),
-        });
+        self.worker
+            .send(WorkerCommand::Disconnect { emergency_stop_ids });
     }
 
     /// Global STOP (button and `Esc`): emergency stop of the motors.
     ///
-    /// Later features hook in here as well (abort running sequences #16). A running jog
-    /// (#9) notices the emergency stop frame and is cancelled (`motion::jog`).
+    /// A running sequence (#16) is aborted first, so that it sends no further command. A
+    /// running jog (#9) notices the emergency stop frame and is cancelled (`motion::jog`).
     pub fn emergency_stop(&mut self) {
+        self.emergency_stop_because("global STOP");
+    }
+
+    /// [`Self::emergency_stop`] with the reason shown for an aborted sequence.
+    fn emergency_stop_because(&mut self, reason: &str) {
+        let targets = self.stop_targets();
+        self.tabs.abort_sequence(reason);
         if !self.is_connected() {
             tracing::info!("STOP ignored: not connected");
             return;
         }
-        for id in self.stop_targets() {
+        for id in targets {
             self.worker.send(WorkerCommand::EmergencyStop { id });
         }
     }
@@ -314,7 +322,7 @@ impl App {
         );
         if self.poller.take_emergency_stop() {
             tracing::warn!("motor not responding after a motion command: emergency stop");
-            self.emergency_stop();
+            self.emergency_stop_because("motor not responding (communication timeout)");
         }
         if let Some(next) = self.poller.next_round() {
             ctx.request_repaint_after(next.saturating_duration_since(now));
@@ -323,9 +331,16 @@ impl App {
 
     /// Motors that receive an emergency stop on STOP and on disconnect.
     ///
-    /// Multi-motor support (#17) extends this to all known motors.
+    /// The selected motor and the motors of a running sequence (#16). Multi-motor
+    /// support (#17) extends this to all known motors.
     pub fn stop_targets(&self) -> Vec<u16> {
-        vec![self.settings.motor_id]
+        let mut ids = vec![self.settings.motor_id];
+        for id in self.tabs.sequence_motors() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     /// Drains worker events and updates the state.

@@ -115,6 +115,8 @@ impl Tabs {
     /// Tabs that must react to being hidden get a call every frame they are not shown:
     /// the Control tab stops a running jog there (#9).
     pub fn show(&mut self, ui: &mut egui::Ui, tab: Tab, ctx: &mut TabContext<'_>) {
+        // The sequence player runs whichever tab is shown (#16).
+        self.sequences.tick(ui.ctx(), ctx);
         if tab != Tab::Control {
             self.control.on_hidden(ctx);
         }
@@ -136,6 +138,18 @@ impl Tabs {
         self.can_log.on_event(event);
         self.position.on_event(event);
         self.homing.on_event(event);
+        self.sequences.on_event(event);
+    }
+
+    /// Aborts a running sequence without sending anything (#16); called by the global
+    /// STOP, the communication-timeout stop and on disconnect, before the emergency stop.
+    pub fn abort_sequence(&mut self, reason: &str) {
+        self.sequences.abort(reason);
+    }
+
+    /// Motors addressed by the running sequence (they get the emergency stop as well).
+    pub fn sequence_motors(&self) -> Vec<u16> {
+        self.sequences.active_motors()
     }
 }
 
