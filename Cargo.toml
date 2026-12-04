@@ -18,6 +18,7 @@ publish = false
 # Internal crates
 mks-protocol = { path = "crates/mks-protocol" }
 can-transport = { path = "crates/can-transport" }
+mks-sim = { path = "crates/mks-sim" }
 
 # External crates
 thiserror = "2"

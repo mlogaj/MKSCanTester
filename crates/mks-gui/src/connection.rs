@@ -1,12 +1,18 @@
 //! Connection parameters and the single factory that opens a CAN transport.
 //!
 //! Every transport the GUI uses is created by [`open_transport`]. Adding a new interface
-//! (the simulator from #4, gs_usb from #12) means: make [`Interface::is_available`] return
-//! `true` for it and add one match arm to [`open_transport`].
+//! (gs_usb from #12) means: make [`Interface::is_available`] return `true` for it and add one
+//! match arm to [`open_transport`].
+
+use std::time::Duration;
 
 use can_transport::slcan::SlcanTransport;
-use can_transport::{Bitrate, CanTransport, TransportError};
+use can_transport::virtual_bus::VirtualEndpoint;
+use can_transport::{Bitrate, CanTransport, Frame, TransportError};
 use serde::{Deserialize, Serialize};
+
+/// CAN IDs of the motors created when connecting to the simulator.
+pub const SIMULATED_MOTOR_IDS: [u16; 2] = [1, 2];
 
 /// The kind of CAN interface to connect through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -16,7 +22,7 @@ pub enum Interface {
     Slcan,
     /// CANable with candleLight (gs_usb) firmware – planned in #12.
     GsUsb,
-    /// In-process simulated motors on a virtual bus – planned in #4.
+    /// In-process simulated motors on a virtual bus (see [`SIMULATED_MOTOR_IDS`]).
     Simulator,
 }
 
@@ -35,7 +41,7 @@ impl Interface {
 
     /// `true` if this build can open the interface.
     pub fn is_available(self) -> bool {
-        matches!(self, Interface::Slcan)
+        matches!(self, Interface::Slcan | Interface::Simulator)
     }
 
     /// Why the interface is unavailable (shown as a tooltip), `None` if it is available.
@@ -43,7 +49,7 @@ impl Interface {
         match self {
             Interface::Slcan => None,
             Interface::GsUsb => Some("coming with #12"),
-            Interface::Simulator => Some("coming with #4"),
+            Interface::Simulator => None,
         }
     }
 
@@ -79,30 +85,80 @@ pub fn open_transport(
             let transport = SlcanTransport::open(&settings.port, settings.bitrate)?;
             Ok(Box::new(transport))
         }
-        // Simulator (#4): `Interface::Simulator => Ok(Box::new(<virtual bus endpoint>))`.
-        Interface::GsUsb | Interface::Simulator => Err(TransportError::Open(format!(
+        Interface::Simulator => Ok(Box::new(SimulatorTransport::start())),
+        Interface::GsUsb => Err(TransportError::Open(format!(
             "{} is not available yet",
             settings.interface.label()
         ))),
     }
 }
 
+/// A virtual bus endpoint together with the simulator that owns the motors on that bus.
+///
+/// The simulator thread lives exactly as long as the connection.
+struct SimulatorTransport {
+    // Field order matters: the endpoint is dropped before the simulator is stopped.
+    endpoint: VirtualEndpoint,
+    _simulator: mks_sim::Simulator,
+}
+
+impl SimulatorTransport {
+    fn start() -> Self {
+        let (simulator, endpoint) = mks_sim::connect(SIMULATED_MOTOR_IDS);
+        Self {
+            endpoint,
+            _simulator: simulator,
+        }
+    }
+}
+
+impl CanTransport for SimulatorTransport {
+    fn send(&mut self, frame: &Frame) -> Result<(), TransportError> {
+        self.endpoint.send(frame)
+    }
+
+    fn recv(&mut self, timeout: Duration) -> Result<Option<Frame>, TransportError> {
+        self.endpoint.recv(timeout)
+    }
+
+    fn describe(&self) -> String {
+        format!("Simulator (motor IDs {SIMULATED_MOTOR_IDS:?})")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mks_protocol::{Command, Response};
+
+    #[test]
+    fn simulator_answers_through_the_factory() {
+        let settings = ConnectionSettings {
+            interface: Interface::Simulator,
+            port: String::new(),
+            bitrate: Bitrate::K500,
+        };
+        let mut transport = open_transport(&settings).expect("simulator opens");
+        let frame = Command::Enable(true).encode(1).expect("valid command");
+        transport.send(&frame).expect("send");
+        let reply = transport
+            .recv(Duration::from_secs(1))
+            .expect("recv")
+            .expect("simulated motor replies");
+        assert!(matches!(Response::decode(&reply), Ok(Response::Ack { .. })));
+    }
 
     #[test]
     fn unavailable_interfaces_report_errors() {
-        for interface in [Interface::GsUsb, Interface::Simulator] {
-            assert!(!interface.is_available());
-            assert!(interface.unavailable_reason().is_some());
-            let settings = ConnectionSettings {
-                interface,
-                port: String::new(),
-                bitrate: Bitrate::K500,
-            };
-            assert!(open_transport(&settings).is_err());
-        }
+        let interface = Interface::GsUsb;
+        assert!(!interface.is_available());
+        assert!(interface.unavailable_reason().is_some());
+        let settings = ConnectionSettings {
+            interface,
+            port: String::new(),
+            bitrate: Bitrate::K500,
+        };
+        assert!(open_transport(&settings).is_err());
     }
 
     #[test]

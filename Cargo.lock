@@ -1787,6 +1787,7 @@ dependencies = [
  "crossbeam-channel",
  "eframe",
  "mks-protocol",
+ "mks-sim",
  "serde",
  "tracing",
  "tracing-subscriber",
