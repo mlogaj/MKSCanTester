@@ -33,6 +33,9 @@ pub struct Settings {
     pub bitrate_bps: u32,
     /// Selected motor CAN ID, `1..=MAX_MOTOR_ID`.
     pub motor_id: u16,
+    /// Further motors in the motor list (polled and charted besides the selected motor,
+    /// #17); see [`crate::fleet`].
+    pub watched_motors: Vec<u16>,
     /// Selected tab.
     pub selected_tab: Tab,
     /// Status polling interval in ms, `MIN_POLL_INTERVAL_MS..=MAX_POLL_INTERVAL_MS`.
@@ -54,6 +57,7 @@ impl Default for Settings {
             port: None,
             bitrate_bps: Bitrate::K500.bits_per_second(),
             motor_id: 1,
+            watched_motors: Vec::new(),
             selected_tab: Tab::default(),
             poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
             comm_timeout_ms: DEFAULT_COMM_TIMEOUT_MS,
@@ -101,6 +105,10 @@ impl Settings {
         if !(1..=MAX_MOTOR_ID).contains(&self.motor_id) {
             self.motor_id = 1;
         }
+        self.watched_motors = crate::fleet::watched_ids(self.motor_id, &self.watched_motors)
+            .into_iter()
+            .filter(|id| *id != self.motor_id)
+            .collect();
         let bitrate = self.bitrate();
         self.set_bitrate(bitrate);
         if !self.interface.is_available() {
@@ -137,6 +145,7 @@ mod tests {
         let s = Settings {
             bitrate_bps: 12_345,
             motor_id: 0,
+            watched_motors: vec![1, 2, 2, 0, 3000],
             poll_interval_ms: 1,
             comm_timeout_ms: 1_000_000,
             ..Settings::default()
@@ -147,6 +156,7 @@ mod tests {
         assert_eq!(s.bitrate(), Bitrate::K500);
         assert_eq!(s.bitrate_bps, 500_000);
         assert_eq!(s.motor_id, 1);
+        assert_eq!(s.watched_motors, vec![2]);
     }
 
     #[test]

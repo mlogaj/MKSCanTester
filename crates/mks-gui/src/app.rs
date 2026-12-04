@@ -16,9 +16,9 @@ use can_transport::slcan::{PortInfo, list_ports};
 use eframe::egui;
 
 use crate::connection::{ConnectionSettings, Interface};
+use crate::fleet::{self, MultiPoller};
 use crate::scan::Scanner;
 use crate::settings::Settings;
-use crate::telemetry::Poller;
 use crate::ui;
 use crate::ui::tabs::{AppRequest, Tab, TabContext, Tabs};
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
@@ -83,8 +83,8 @@ pub struct App {
     pub connection_lost: Option<String>,
     /// Start of the session; reference point for relative timestamps.
     pub session_start: Instant,
-    /// Status polling and the live telemetry of the selected motor (#8).
-    pub poller: Poller,
+    /// Status polling and the live telemetry of the watched motors (#8, #17).
+    pub poller: MultiPoller,
     /// Bus scan (#7); keeps the results of the last scan.
     pub scanner: Scanner,
     /// `true` while the scan window is shown.
@@ -98,14 +98,17 @@ pub struct App {
 impl App {
     /// Creates the application, restoring persisted settings.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let settings = Settings::load(cc.storage);
+        let mut poller = MultiPoller::new(settings.motor_id);
+        poller.set_motors(settings.motor_id, &settings.watched_motors);
         let mut app = Self {
-            settings: Settings::load(cc.storage),
+            settings,
             connection: ConnectionState::Disconnected,
             stats: BusStats::default(),
             ports: PortList::default(),
             connection_lost: None,
             session_start: Instant::now(),
-            poller: Poller::default(),
+            poller,
             scanner: Scanner::default(),
             scan_window_open: false,
             scan_on_connect: false,
@@ -113,6 +116,7 @@ impl App {
             tabs: Tabs::default(),
         };
         app.refresh_ports();
+        app.watch_from_env();
         app.select_tab_from_env();
         app.scan_on_start_from_env();
         app.autoconnect_from_env();
@@ -136,6 +140,23 @@ impl App {
         {
             Some(tab) => self.settings.selected_tab = tab,
             None => tracing::warn!("MKS_GUI_TAB: unknown tab '{wanted}'"),
+        }
+    }
+
+    /// Handles `MKS_GUI_WATCH=<id>[,<id>…]` (debug builds only): adds these motors to the
+    /// motor list (#17), e.g. `MKS_GUI_WATCH=2` with the simulator for screenshots.
+    fn watch_from_env(&mut self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let Ok(list) = std::env::var("MKS_GUI_WATCH") else {
+            return;
+        };
+        for part in list.split(',') {
+            match part.trim().parse::<u16>() {
+                Ok(id) => self.watch_motor(id),
+                Err(_) => tracing::warn!("MKS_GUI_WATCH: invalid motor ID '{part}'"),
+            }
         }
     }
 
@@ -165,11 +186,43 @@ impl App {
         self.scanner.cancel(Instant::now());
     }
 
-    /// Makes `id` the active motor; status polling restarts for it on the next tick.
+    /// Makes `id` the active motor. A motor that was watched keeps its telemetry; the
+    /// previously selected motor stays in the motor list only if it was added to it.
     pub fn select_motor(&mut self, id: u16) {
         if (1..=crate::settings::MAX_MOTOR_ID).contains(&id) {
             self.settings.motor_id = id;
+            self.sync_watch_list();
         }
+    }
+
+    /// Adds `id` to the motor list (watched: polled, shown, chartable, stopped by STOP).
+    pub fn watch_motor(&mut self, id: u16) {
+        if !(1..=crate::settings::MAX_MOTOR_ID).contains(&id)
+            || id == self.settings.motor_id
+            || self.settings.watched_motors.contains(&id)
+            || self.watched_ids().len() >= fleet::MAX_WATCHED
+        {
+            return;
+        }
+        self.settings.watched_motors.push(id);
+        self.sync_watch_list();
+    }
+
+    /// Removes `id` from the motor list (the selected motor cannot be removed).
+    pub fn unwatch_motor(&mut self, id: u16) {
+        self.settings.watched_motors.retain(|m| *m != id);
+        self.sync_watch_list();
+    }
+
+    /// The watched motors: the selected one first, then the others of the motor list.
+    pub fn watched_ids(&self) -> Vec<u16> {
+        fleet::watched_ids(self.settings.motor_id, &self.settings.watched_motors)
+    }
+
+    /// Applies the watch list (settings) to the poller.
+    fn sync_watch_list(&mut self) {
+        self.poller
+            .set_motors(self.settings.motor_id, &self.settings.watched_motors);
     }
 
     /// Advances the bus scan and keeps the GUI repainting while it runs.
@@ -263,16 +316,22 @@ impl App {
             return;
         }
         let emergency_stop_ids = self.stop_targets();
+        let sync_armed = self.tabs.sequence_sync_armed();
         self.tabs.abort_sequence("disconnected");
         self.connection = ConnectionState::Disconnecting;
+        self.disarm_sync_mode(&sync_armed);
         self.worker
             .send(WorkerCommand::Disconnect { emergency_stop_ids });
     }
 
-    /// Global STOP (button and `Esc`): emergency stop of the motors.
+    /// Global STOP (button and `Esc`): emergency stop of all watched motors and the
+    /// motors of a running sequence, each individually, then once to the broadcast ID 0
+    /// (see [`crate::fleet`]).
     ///
     /// A running sequence (#16) is aborted first, so that it sends no further command. A
     /// running jog (#9) notices the emergency stop frame and is cancelled (`motion::jog`).
+    /// Motors a synchronized sequence step left in sync mode (`4AH`) get it switched off
+    /// after the stop.
     pub fn emergency_stop(&mut self) {
         self.emergency_stop_because("global STOP");
     }
@@ -280,13 +339,25 @@ impl App {
     /// [`Self::emergency_stop`] with the reason shown for an aborted sequence.
     fn emergency_stop_because(&mut self, reason: &str) {
         let targets = self.stop_targets();
+        let sync_armed = self.tabs.sequence_sync_armed();
         self.tabs.abort_sequence(reason);
         if !self.is_connected() {
             tracing::info!("STOP ignored: not connected");
             return;
         }
-        for id in targets {
+        for id in fleet::emergency_stop_ids(&targets) {
             self.worker.send(WorkerCommand::EmergencyStop { id });
+        }
+        self.disarm_sync_mode(&sync_armed);
+    }
+
+    /// Switches the synchronization mode (`4AH 00`) of `motors` off again.
+    fn disarm_sync_mode(&mut self, motors: &[u16]) {
+        for &id in motors {
+            self.worker.send(WorkerCommand::Send {
+                id,
+                command: mks_protocol::Command::SetSyncMode(false),
+            });
         }
     }
 
@@ -303,26 +374,28 @@ impl App {
         self.poller.refresh_now(Instant::now());
     }
 
-    /// Runs the status poller and applies the communication-timeout rule (see
-    /// [`crate::telemetry`]): an emergency stop when the motor stopped responding while it
-    /// may be moving.
+    /// Runs the status poller of the watched motors and applies the
+    /// communication-timeout rule (see [`crate::telemetry`], [`crate::fleet`]): when a
+    /// watched motor stopped responding while it may be moving, all motors get the
+    /// emergency stop.
     fn update_polling(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let config = self.settings.poll_config();
+        self.sync_watch_list();
         // No new poll rounds while the bus scan runs (see `crate::scan`).
         if self.scanner.is_running() {
             return;
         }
-        self.poller.tick(
-            now,
-            self.is_connected(),
-            self.settings.motor_id,
-            &config,
-            &mut self.worker,
-        );
-        if self.poller.take_emergency_stop() {
-            tracing::warn!("motor not responding after a motion command: emergency stop");
-            self.emergency_stop_because("motor not responding (communication timeout)");
+        self.poller
+            .tick(now, self.is_connected(), &config, &mut self.worker);
+        let lost = self.poller.take_emergency_stops();
+        if !lost.is_empty() {
+            let ids: Vec<String> = lost.iter().map(u16::to_string).collect();
+            let ids = ids.join(", ");
+            tracing::warn!("motor {ids} not responding after a motion command: emergency stop");
+            self.emergency_stop_because(&format!(
+                "motor {ids} not responding (communication timeout)"
+            ));
         }
         if let Some(next) = self.poller.next_round() {
             ctx.request_repaint_after(next.saturating_duration_since(now));
@@ -348,12 +421,10 @@ impl App {
         }
     }
 
-    /// Motors that receive an emergency stop on STOP and on disconnect.
-    ///
-    /// The selected motor and the motors of a running sequence (#16). Multi-motor
-    /// support (#17) extends this to all known motors.
+    /// Motors that receive an individual emergency stop on STOP and on disconnect: the
+    /// watched motors (#17) and the motors of a running sequence (#16).
     pub fn stop_targets(&self) -> Vec<u16> {
-        let mut ids = vec![self.settings.motor_id];
+        let mut ids = self.watched_ids();
         for id in self.tabs.sequence_motors() {
             if !ids.contains(&id) {
                 ids.push(id);
@@ -407,12 +478,14 @@ impl App {
     fn show_central(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().show(ui, |ui| {
             ui::tabs::tab_bar(ui, &mut self.settings.selected_tab);
+            let fleet: Vec<&crate::telemetry::MotorTelemetry> = self.poller.telemetries().collect();
             ui.separator();
             let mut ctx = TabContext {
                 connected: self.is_connected(),
                 motor_id: self.settings.motor_id,
                 worker: &mut self.worker,
                 telemetry: self.poller.telemetry(),
+                fleet: &fleet,
                 motion: &mut self.settings.motion,
                 emergency_stop_requested: false,
             };

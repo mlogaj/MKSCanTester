@@ -629,6 +629,7 @@ mod tests {
                         motor_id: 1,
                         worker: &mut state.worker,
                         telemetry: &state.telemetry,
+                        fleet: &[],
                         motion: &mut state.motion,
                         emergency_stop_requested: false,
                     };

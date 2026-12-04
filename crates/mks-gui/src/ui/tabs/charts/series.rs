@@ -241,7 +241,7 @@ impl SeriesCache {
         }
         for sample in iter {
             let origin = *self.origin.get_or_insert(sample.at);
-            let x = sample.at.saturating_duration_since(origin).as_secs_f64();
+            let x = signed_secs(sample.at, origin);
             match sample.signal {
                 Signal::Position(c) => {
                     self.position_counts.push(x, c as f64);
@@ -375,8 +375,34 @@ impl SeriesCache {
 
     /// Converts a time to chart seconds (`None` before the first sample).
     pub fn x_of(&self, at: Instant) -> Option<f64> {
+        self.origin.map(|o| signed_secs(at, o))
+    }
+
+    /// Time zero of the chart, once known.
+    pub fn origin(&self) -> Option<Instant> {
         self.origin
-            .map(|o| at.saturating_duration_since(o).as_secs_f64())
+    }
+
+    /// Uses `origin` as time zero unless the cache has one already. Several motors
+    /// plotted together share one time axis this way (#17); samples older than `origin`
+    /// get negative times.
+    pub fn adopt_origin(&mut self, origin: Instant) {
+        if self.origin.is_none() {
+            self.origin = Some(origin);
+        }
+    }
+
+    /// Time of the oldest sample of `history` this cache has not consumed yet.
+    pub fn first_pending(&self, history: &History) -> Option<Instant> {
+        history.since(self.next_seq).next().map(|s| s.at)
+    }
+}
+
+/// `at - origin` in seconds, negative if `at` is earlier.
+fn signed_secs(at: Instant, origin: Instant) -> f64 {
+    match at.checked_duration_since(origin) {
+        Some(d) => d.as_secs_f64(),
+        None => -origin.saturating_duration_since(at).as_secs_f64(),
     }
 }
 
@@ -520,6 +546,33 @@ mod tests {
         t2.history.clear();
         c.update(&t2, None, t0);
         assert!(c.speed().is_empty());
+    }
+
+    #[test]
+    fn adopted_origin_aligns_motors() {
+        let t0 = Instant::now();
+        let mut a = MotorTelemetry::new(1);
+        a.history
+            .push(t0 + Duration::from_secs(2), Signal::SpeedRpm(1));
+        let mut b = MotorTelemetry::new(2);
+        b.history
+            .push(t0 + Duration::from_secs(1), Signal::SpeedRpm(2));
+        b.history
+            .push(t0 + Duration::from_secs(3), Signal::SpeedRpm(3));
+        let mut ca = SeriesCache::default();
+        let mut cb = SeriesCache::default();
+        assert_eq!(
+            cb.first_pending(&b.history),
+            Some(t0 + Duration::from_secs(1))
+        );
+        ca.adopt_origin(t0 + Duration::from_secs(2));
+        cb.adopt_origin(t0 + Duration::from_secs(2));
+        ca.update(&a, None, t0);
+        cb.update(&b, None, t0);
+        assert_eq!(ca.speed().as_slice()[0].x, 0.0);
+        let xs: Vec<f64> = cb.speed().as_slice().iter().map(|p| p.x).collect();
+        assert_eq!(xs, [-1.0, 1.0]);
+        assert_eq!(cb.first_pending(&b.history), None);
     }
 
     #[test]

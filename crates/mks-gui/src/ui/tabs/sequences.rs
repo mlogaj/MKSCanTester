@@ -128,6 +128,14 @@ impl SequencesTab {
         }
     }
 
+    /// Motors left in sync mode by a running synchronized `parallel` step (#17).
+    pub fn sync_armed_motors(&self) -> Vec<u16> {
+        match &self.player {
+            Some(p) if p.is_active() => p.sync_armed_motors(),
+            _ => Vec::new(),
+        }
+    }
+
     /// `true` while a sequence runs or is paused.
     pub fn is_running(&self) -> bool {
         self.player.as_ref().is_some_and(Player::is_active)

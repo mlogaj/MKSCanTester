@@ -273,9 +273,9 @@ fn connect_button(ui: &mut egui::Ui, app: &mut App) {
             }
         }
         ConnectionState::Connected { .. } => {
-            let response = ui
-                .button("Disconnect")
-                .on_hover_text("Sends an emergency stop to the motor, then closes the adapter");
+            let response = ui.button("Disconnect").on_hover_text(
+                "Sends an emergency stop to the watched motors, then closes the adapter",
+            );
             if response.clicked() {
                 app.disconnect();
             }
@@ -296,7 +296,7 @@ fn motor_id(ui: &mut egui::Ui, app: &mut App) {
             .range(1..=MAX_MOTOR_ID)
             .speed(0.1),
     )
-    .on_hover_text("CAN ID of the motor (1–2047)");
+    .on_hover_text("CAN ID of the selected motor (1–2047); more motors in the motor list");
     found_motor_picker(ui, app);
     let scan_text = if app.scanner.is_running() {
         "Scanning…"
@@ -342,9 +342,10 @@ fn stop_button(ui: &mut egui::Ui, app: &mut App) {
     let button = egui::Button::new(text)
         .fill(DANGER)
         .min_size(egui::vec2(120.0, 40.0));
-    let response = ui
-        .add(button)
-        .on_hover_text("Emergency stop of the selected motor (Esc)");
+    let response = ui.add(button).on_hover_text(
+        "Emergency stop (F7H, Esc) of all motors in the motor list and of a running \
+             sequence, each individually, then once to the broadcast ID 0",
+    );
     if response.clicked() {
         app.emergency_stop();
     }

@@ -216,6 +216,8 @@ fn every_builtin_runs_against_the_simulator() {
         "speed_ramp.yaml",
         "sine_speed.yaml",
         "homing_demo.yaml",
+        // Two motors: tests/multi_motor_sim.rs.
+        "two_motors.yaml",
     ];
     for b in BUILTIN {
         assert!(
