@@ -1,0 +1,12 @@
+[package]
+name = "mks-sim"
+description = "Simulator of the MKS SERVO57D on a virtual CAN bus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
