@@ -5,10 +5,10 @@ use std::time::Instant;
 use can_transport::slcan::{PortInfo, list_ports};
 use eframe::egui;
 
-use crate::connection::ConnectionSettings;
+use crate::connection::{ConnectionSettings, Interface};
 use crate::settings::Settings;
 use crate::ui;
-use crate::ui::tabs::{TabContext, Tabs};
+use crate::ui::tabs::{Tab, TabContext, Tabs};
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
 
 /// State of the connection to the CAN adapter as seen by the GUI.
@@ -82,7 +82,33 @@ impl App {
             tabs: Tabs::default(),
         };
         app.refresh_ports();
+        app.apply_debug_startup_options();
         app
+    }
+
+    /// Debug builds only: startup options for manual testing and headless screenshots.
+    ///
+    /// * `MKS_GUI_AUTOCONNECT=sim` – connect to the simulator (never to a serial port)
+    /// * `MKS_GUI_TAB=<tab>` – select a tab by title, e.g. `can_log`, `control`
+    fn apply_debug_startup_options(&mut self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        if let Ok(wanted) = std::env::var("MKS_GUI_TAB") {
+            let normalize = |s: &str| s.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+            let wanted = normalize(&wanted);
+            match Tab::ALL
+                .into_iter()
+                .find(|t| normalize(t.title()) == wanted)
+            {
+                Some(tab) => self.settings.selected_tab = tab,
+                None => tracing::warn!("MKS_GUI_TAB: unknown tab '{wanted}'"),
+            }
+        }
+        if std::env::var("MKS_GUI_AUTOCONNECT").is_ok_and(|v| v.eq_ignore_ascii_case("sim")) {
+            self.settings.interface = Interface::Simulator;
+            self.connect();
+        }
     }
 
     /// `true` while a transport is open. Motion-related UI must be disabled otherwise.
