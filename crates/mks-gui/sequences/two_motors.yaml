@@ -1,0 +1,35 @@
+name: Two motors
+description: >
+  Motors 1 and 2 together: mirrored moves of one revolution started at the same
+  moment (sync mode 4AH, one 4BH broadcast), three times, then both in speed mode
+  at different speeds (sent back to back) and a stop. Ends where it started.
+defaults:
+  speed: 600
+  acc: 240
+  unit: rev
+steps:
+  - enable: { motor: 1 }
+  - enable: { motor: 2 }
+  - loop:
+      count: 3
+      steps:
+        - parallel:
+            steps:
+              - move_rel: { distance: 1, motor: 1 }
+              - move_rel: { distance: -1, motor: 2 }
+        - wait_complete: { motor: all, timeout_ms: 10000 }
+        - wait: 300
+        - parallel:
+            steps:
+              - move_rel: { distance: -1, motor: 1 }
+              - move_rel: { distance: 1, motor: 2 }
+        - wait_complete: { motor: all, timeout_ms: 10000 }
+        - wait: 300
+  - parallel:
+      sync: false
+      steps:
+        - speed: { rpm: 200, dir: cw, motor: 1 }
+        - speed: { rpm: 400, dir: ccw, motor: 2 }
+  - wait: 2000
+  - stop: { motor: 1 }
+  - stop: { motor: 2 }

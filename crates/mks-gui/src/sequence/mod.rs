@@ -55,6 +55,11 @@ pub const BUILTIN: &[Builtin] = &[
         title: "Homing demo",
         source: include_str!("../../sequences/homing_demo.yaml"),
     },
+    Builtin {
+        file: "two_motors.yaml",
+        title: "Two motors",
+        source: include_str!("../../sequences/two_motors.yaml"),
+    },
 ];
 
 /// Finds a built-in sequence by file name, with or without `.yaml`.
@@ -83,7 +88,12 @@ mod tests {
             let p = compile(b.source, &ctx).unwrap_or_else(|e| panic!("{}: {:?}", b.file, e));
             assert_eq!(p.name, b.title, "{}", b.file);
             assert!(!p.description.is_empty());
-            assert_eq!(p.motors, vec![1]);
+            let expected: &[u16] = if b.file == "two_motors.yaml" {
+                &[1, 2]
+            } else {
+                &[1]
+            };
+            assert_eq!(p.motors, expected, "{}", b.file);
         }
         assert_eq!(
             builtin("speed_ramp").map(|b| b.file),

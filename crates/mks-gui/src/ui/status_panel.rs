@@ -1,4 +1,9 @@
-//! Left side panel with the live status of the selected motor (#8).
+//! Left side panel with the motor list (#17) and the live status of the selected motor
+//! (#8).
+//!
+//! The motor list shows every watched motor (see [`crate::fleet`]) with enable, running
+//! and stall state, position, speed and communication; clicking a motor selects it.
+//! Motors are added by ID or from the last bus scan and removed with `x`.
 //!
 //! Shows the [`MotorTelemetry`] maintained by the [`crate::telemetry::Poller`]: values are
 //! greyed when they are older than [`crate::telemetry::PollConfig::stale_after`], missing values show a dash.
@@ -22,7 +27,7 @@ const VALUE_WIDTH: usize = 11;
 /// Shows the motor status panel.
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     egui::Panel::left("status_panel")
-        .default_size(270.0)
+        .default_size(300.0)
         .min_size(240.0)
         .resizable(true)
         .show(ui, |ui| {
@@ -73,6 +78,8 @@ fn contents(ui: &mut egui::Ui, app: &mut App) {
         not_responding_warning(ui, app, now);
     }
     ui.separator();
+    motor_list(ui, app, &view);
+    ui.separator();
 
     values(ui, app, &view);
     ui.separator();
@@ -82,6 +89,186 @@ fn contents(ui: &mut egui::Ui, app: &mut App) {
     ui.separator();
     polling(ui, app);
     simulator_faults(ui, app);
+}
+
+/// What the user did in the motor list (applied after drawing it).
+enum ListAction {
+    Select(u16),
+    Remove(u16),
+    Add(u16),
+    AddFound,
+}
+
+/// The watched motors with a compact status each (#17).
+fn motor_list(ui: &mut egui::Ui, app: &mut App, view: &View) {
+    let ids = app.watched_ids();
+    let connected = app.is_connected();
+    let unit = app.settings.position_unit;
+    let found: Vec<u16> = app
+        .scanner
+        .found()
+        .map(|m| m.id)
+        .filter(|id| !ids.contains(id))
+        .collect();
+    let mut action = None;
+    egui::CollapsingHeader::new(RichText::new(format!("Motors ({})", ids.len())).strong())
+        .id_salt("motor_list")
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::Grid::new("motor_list_grid")
+                .num_columns(6)
+                .spacing([6.0, 3.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for label in ["ID", "E R S", unit.label(), "rpm", "comm", ""] {
+                        ui.label(RichText::new(label).small().weak());
+                    }
+                    ui.end_row();
+                    for &id in &ids {
+                        let Some(poller) = app.poller.get(id) else {
+                            continue;
+                        };
+                        let t = poller.telemetry();
+                        let selected = id == app.settings.motor_id;
+                        let name = RichText::new(format!("M{id}")).monospace().strong();
+                        if ui
+                            .selectable_label(selected, name)
+                            .on_hover_text(format!("Select motor {id}"))
+                            .clicked()
+                        {
+                            action = Some(ListAction::Select(id));
+                        }
+                        let running = t.motor_status.map(|s| Sample {
+                            value: s.value.is_running(),
+                            at: s.at,
+                        });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let samples = [
+                                (t.enabled.as_ref(), OK),
+                                (running.as_ref(), OK),
+                                (t.stalled.as_ref(), DANGER),
+                            ];
+                            for (sample, on) in samples {
+                                let color =
+                                    sample.map(|s| if s.value { on } else { off_color(ui) });
+                                dot(ui, color, view.fresh(sample));
+                            }
+                        })
+                        .response
+                        .on_hover_text("Enabled, running, stalled");
+                        let pos = t
+                            .position
+                            .map_or_else(|| "—".to_owned(), |s| unit.format(s.value, t.microstep));
+                        compact(ui, view, &pos, view.fresh(t.position.as_ref()));
+                        let rpm = t
+                            .speed_rpm
+                            .map_or_else(|| "—".to_owned(), |s| s.value.to_string());
+                        compact(ui, view, &rpm, view.fresh(t.speed_rpm.as_ref()));
+                        let (color, text) = comm_state(
+                            connected,
+                            poller.is_comm_lost(),
+                            t.response_age(view.now),
+                            view,
+                        );
+                        ui.label(
+                            RichText::new(text)
+                                .small()
+                                .color(color.unwrap_or_else(|| ui.visuals().weak_text_color())),
+                        )
+                        .on_hover_text("Age of the last good response");
+                        if selected {
+                            ui.label("");
+                        } else if ui
+                            .small_button("x")
+                            .on_hover_text(format!("Remove motor {id} from the list"))
+                            .clicked()
+                        {
+                            action = Some(ListAction::Remove(id));
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.horizontal(|ui| {
+                let memory = egui::Id::unique("motor_list_add_id");
+                let mut add_id = ui.data_mut(|d| *d.get_temp_mut_or(memory, 2u16));
+                ui.add(
+                    egui::DragValue::new(&mut add_id)
+                        .range(1..=crate::settings::MAX_MOTOR_ID)
+                        .speed(0.1),
+                );
+                ui.data_mut(|d| d.insert_temp(memory, add_id));
+                let full = ids.len() >= crate::fleet::MAX_WATCHED;
+                if ui
+                    .add_enabled(!full && !ids.contains(&add_id), egui::Button::new("Add"))
+                    .on_hover_text(
+                        "Watch this motor too: polled, listed, chartable, stopped by STOP",
+                    )
+                    .clicked()
+                {
+                    action = Some(ListAction::Add(add_id));
+                }
+                if !found.is_empty()
+                    && ui
+                        .add_enabled(
+                            !full,
+                            egui::Button::new(format!("Add found ({})", found.len())),
+                        )
+                        .on_hover_text("Watch the motors found by the last bus scan")
+                        .clicked()
+                {
+                    action = Some(ListAction::AddFound);
+                }
+            });
+            let lost = app.poller.lost_motors();
+            if !lost.is_empty() && connected {
+                let ids: Vec<String> = lost.iter().map(|id| format!("M{id}")).collect();
+                ui.colored_label(DANGER, format!("Not responding: {}", ids.join(", ")));
+            }
+        });
+    match action {
+        Some(ListAction::Select(id)) => app.select_motor(id),
+        Some(ListAction::Remove(id)) => app.unwatch_motor(id),
+        Some(ListAction::Add(id)) => app.watch_motor(id),
+        Some(ListAction::AddFound) => {
+            for id in found {
+                app.watch_motor(id);
+            }
+        }
+        None => {}
+    }
+}
+
+/// A small monospace value of the motor list, weak when stale.
+fn compact(ui: &mut egui::Ui, view: &View, text: &str, fresh: bool) {
+    ui.label(
+        RichText::new(text)
+            .monospace()
+            .small()
+            .color(view.color(ui, fresh)),
+    );
+}
+
+/// Colour and text of the communication state.
+fn comm_state(
+    connected: bool,
+    comm_lost: bool,
+    age: Option<Duration>,
+    view: &View,
+) -> (Option<Color32>, String) {
+    if !connected {
+        (None, "—".to_owned())
+    } else if comm_lost {
+        (Some(DANGER), "lost".to_owned())
+    } else {
+        match age {
+            None => (Some(PENDING), "wait".to_owned()),
+            Some(age) if age > view.stale_after => {
+                (Some(PENDING), format!("{} ms", age.as_millis()))
+            }
+            Some(age) => (Some(OK), format!("{} ms", age.as_millis())),
+        }
+    }
 }
 
 /// Prominent red box shown while the motor does not answer.

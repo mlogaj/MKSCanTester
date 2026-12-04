@@ -18,6 +18,18 @@
 //!   with speed 0 and the step's `acc`; homing: emergency stop `F7H`, the manual has no
 //!   other way) and waits for the standstill report.
 //! * `wait` – fixed delay (multiplied by [`Player::set_time_scale`], for tests).
+//! * `wait_complete: { motor: all }` – like `wait_complete` for every motor the sequence
+//!   addressed so far; fails as soon as one of the motions fails.
+//! * `parallel` (#17) – one step for several motors. Synchronized (`sync: true`): sync
+//!   mode on (`4AH 01`) for each motor and wait for the acknowledgements; send every
+//!   motion command and wait until each motor reported "sync received" (buffered); send
+//!   `4BH` once to the broadcast ID 0 (all buffered motions start together, no answer);
+//!   sync mode off (`4AH 00`) and wait for the acknowledgements. Not synchronized: the
+//!   motion commands are sent back to back in the same frame and the step is done when
+//!   all motors reported "started". In both cases the motions then continue in the
+//!   background like a single `move_rel` / `speed` (use `wait_complete: { motor: all }`).
+//!   If the sequence ends (Stop button, failure) while sync mode is on, it is switched
+//!   off; after an abort the application does that ([`Player::sync_armed_motors`]).
 //!
 //! A motion running in the background that fails (refused, stall, end limit, emergency
 //! stop seen on the bus, disable) fails the sequence, as does any step failure (refused
@@ -134,12 +146,17 @@ struct MotorSlot {
     cmd: MotionTracker,
     moves: MoveTracker,
     home: HomeTracker,
+    /// Sync mode on/off (`4AH`) of a synchronized `parallel` step.
+    sync: MotionTracker,
+    /// Sync mode was switched on and not off again.
+    sync_armed: bool,
     running: Running,
 }
 
 impl MotorSlot {
     fn on_event(&mut self, event: &WorkerEvent, now: Instant) {
         self.cmd.on_event(event, now);
+        self.sync.on_event(event, now);
         self.moves.on_event(event, now);
         self.home.on_event(event, now);
     }
@@ -147,6 +164,21 @@ impl MotorSlot {
     fn cmd_outcome(&self) -> Option<(&Outcome, String)> {
         self.cmd.last().map(|l| (&l.outcome, l.describe()))
     }
+
+    fn sync_outcome(&self) -> Option<(&Outcome, String)> {
+        self.sync.last().map(|l| (&l.outcome, l.describe()))
+    }
+}
+
+/// Phase of a `parallel` step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParPhase {
+    /// Sync mode on was sent; waiting for the acknowledgements.
+    Arm,
+    /// The motion commands were sent; waiting for "sync received" / "started".
+    Load,
+    /// `4BH` and sync mode off were sent; waiting for the acknowledgements.
+    Release,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +219,17 @@ enum Active {
         motor: u16,
         deadline: Instant,
         via: StopVia,
+    },
+    WaitCompleteAll {
+        deadline: Instant,
+        timeout: Duration,
+    },
+    /// Members are the program entries `start + 1 .. end`.
+    Parallel {
+        start: usize,
+        end: usize,
+        sync: bool,
+        phase: ParPhase,
     },
 }
 
@@ -353,6 +396,16 @@ impl Player {
         });
     }
 
+    /// Motors whose sync mode (`4AH 01`) a synchronized `parallel` step switched on and
+    /// not off again. After [`Player::abort`] the caller switches it off.
+    pub fn sync_armed_motors(&self) -> Vec<u16> {
+        self.slots
+            .iter()
+            .filter(|(_, s)| s.sync_armed)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Processes a worker event.
     pub fn on_event(&mut self, event: &WorkerEvent, now: Instant) {
         for slot in self.slots.values_mut() {
@@ -381,12 +434,17 @@ impl Player {
         }
         for _ in 0..MAX_ENTRIES_PER_TICK {
             if let Some(active) = self.active {
-                match self.poll(active, now) {
+                match self.poll(active, sink, now) {
                     Poll::Pending => return,
                     Poll::Done(text) => {
+                        // `poll` may have moved a parallel step to its next phase.
+                        let next = match self.active {
+                            Some(Active::Parallel { end, .. }) => end,
+                            _ => self.pc + 1,
+                        };
                         self.active = None;
                         self.log_step(now, Ok(text));
-                        self.pc += 1;
+                        self.pc = next;
                     }
                     Poll::Failed(text) => {
                         self.active = None;
@@ -425,6 +483,10 @@ impl Player {
                 },
                 Op::Action(action) => {
                     let active = self.begin(action, sink, now);
+                    self.active = Some(active);
+                }
+                Op::Parallel { sync, end } => {
+                    let active = self.begin_parallel(self.pc, end, sync, sink, now);
                     self.active = Some(active);
                 }
             }
@@ -526,6 +588,10 @@ impl Player {
             Action::Wait { duration } => Active::Wait {
                 until: now + duration.mul_f64(self.time_scale),
             },
+            Action::WaitCompleteAll { timeout } => Active::WaitCompleteAll {
+                deadline: now + timeout,
+                timeout,
+            },
             Action::WaitComplete { motor, timeout } => {
                 self.slot(motor);
                 Active::WaitComplete {
@@ -576,8 +642,213 @@ impl Player {
         }
     }
 
-    fn poll(&mut self, active: Active, now: Instant) -> Poll {
+    /// The member actions of the `parallel` step at `start`.
+    fn members(&self, start: usize, end: usize) -> Vec<Action> {
+        self.program.steps[start + 1..end]
+            .iter()
+            .filter_map(|s| match s.op {
+                Op::Action(a) => Some(a),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn member_motors(&self, start: usize, end: usize) -> Vec<u16> {
+        self.members(start, end)
+            .iter()
+            .filter_map(Action::motor)
+            .collect()
+    }
+
+    /// Starts a `parallel` step (see the module docs).
+    fn begin_parallel(
+        &mut self,
+        start: usize,
+        end: usize,
+        sync: bool,
+        sink: &mut impl CommandSink,
+        now: Instant,
+    ) -> Active {
+        if sync {
+            for motor in self.member_motors(start, end) {
+                self.set_sync_mode(motor, true, sink, now);
+            }
+            Active::Parallel {
+                start,
+                end,
+                sync,
+                phase: ParPhase::Arm,
+            }
+        } else {
+            self.send_members(start, end, sink, now);
+            Active::Parallel {
+                start,
+                end,
+                sync,
+                phase: ParPhase::Load,
+            }
+        }
+    }
+
+    fn set_sync_mode(&mut self, motor: u16, on: bool, sink: &mut impl CommandSink, now: Instant) {
+        let slot = self.slot(motor);
+        slot.sync.send(sink, motor, Command::SetSyncMode(on), now);
+        slot.sync_armed = on;
+    }
+
+    /// Sends the motion commands of the members back to back.
+    fn send_members(
+        &mut self,
+        start: usize,
+        end: usize,
+        sink: &mut impl CommandSink,
+        now: Instant,
+    ) {
+        for action in self.members(start, end) {
+            // Only moves and speed mode are members (checked by the compiler); what to
+            // wait for is evaluated by `poll_parallel`.
+            let _ = self.begin(action, sink, now);
+        }
+    }
+
+    /// `Done` when every member motor's `4AH` was acknowledged, `Failed` on the first
+    /// refusal.
+    fn sync_acks(&mut self, motors: &[u16], on: bool) -> Poll {
+        let mut pending = false;
+        for &motor in motors {
+            match self.slot(motor).sync_outcome() {
+                None | Some((Outcome::Pending, _)) => pending = true,
+                Some((o, text)) if o.is_failure() => {
+                    let what = if on { "on" } else { "off" };
+                    return Poll::Failed(format!("motor {motor}: sync mode {what} (4AH): {text}"));
+                }
+                Some(_) => {}
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Done(String::new())
+        }
+    }
+
+    /// `Done` when every member reported "sync received" / "started" (or already
+    /// completed), `Failed` on the first refusal.
+    fn members_started(&mut self, start: usize, end: usize) -> Poll {
+        let mut pending = false;
+        for action in self.members(start, end) {
+            let Some(motor) = action.motor() else {
+                continue;
+            };
+            let slot = self.slot(motor);
+            let state = match action {
+                Action::Move { .. } => match slot.moves.current().map(|m| m.phase.clone()) {
+                    None | Some(MovePhase::Sending) => None,
+                    Some(MovePhase::Running | MovePhase::Stopping | MovePhase::Completed) => {
+                        Some(Ok(()))
+                    }
+                    Some(MovePhase::Stopped(r) | MovePhase::Failed(r)) => Some(Err(r)),
+                },
+                _ => match slot.cmd_outcome() {
+                    None | Some((Outcome::Pending, _)) => None,
+                    Some((o, text)) if o.is_failure() => Some(Err(text)),
+                    Some(_) => Some(Ok(())),
+                },
+            };
+            match state {
+                None => pending = true,
+                Some(Ok(())) => {}
+                Some(Err(r)) => {
+                    slot.running = Running::Idle;
+                    return Poll::Failed(format!("motor {motor}: {r}"));
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Done(String::new())
+        }
+    }
+
+    /// Advances a `parallel` step; moves it to its next phase via `self.active`.
+    fn poll_parallel(
+        &mut self,
+        start: usize,
+        end: usize,
+        sync: bool,
+        phase: ParPhase,
+        sink: &mut impl CommandSink,
+        now: Instant,
+    ) -> Poll {
+        let motors = self.member_motors(start, end);
+        let list: Vec<String> = motors.iter().map(u16::to_string).collect();
+        let list = list.join(", ");
+        let next = |phase| Active::Parallel {
+            start,
+            end,
+            sync,
+            phase,
+        };
+        match phase {
+            ParPhase::Arm => match self.sync_acks(&motors, true) {
+                Poll::Done(_) => {
+                    self.send_members(start, end, sink, now);
+                    self.active = Some(next(ParPhase::Load));
+                    Poll::Pending
+                }
+                other => other,
+            },
+            ParPhase::Load => match self.members_started(start, end) {
+                Poll::Done(_) if sync => {
+                    sink.send_command(crate::fleet::BROADCAST_ID, Command::SyncExecute);
+                    for &motor in &motors {
+                        self.set_sync_mode(motor, false, sink, now);
+                    }
+                    self.active = Some(next(ParPhase::Release));
+                    Poll::Pending
+                }
+                Poll::Done(_) => Poll::Done(format!("motors {list} started")),
+                other => other,
+            },
+            ParPhase::Release => match self.sync_acks(&motors, false) {
+                Poll::Done(_) => Poll::Done(format!(
+                    "motors {list} started synchronously (4BH broadcast)"
+                )),
+                other => other,
+            },
+        }
+    }
+
+    fn poll(&mut self, active: Active, sink: &mut impl CommandSink, now: Instant) -> Poll {
         match active {
+            Active::Parallel {
+                start,
+                end,
+                sync,
+                phase,
+            } => self.poll_parallel(start, end, sync, phase, sink, now),
+            Active::WaitCompleteAll { deadline, timeout } => {
+                let motors: Vec<u16> = self.slots.keys().copied().collect();
+                let mut pending = false;
+                for motor in motors {
+                    match self.motion_finished(motor) {
+                        Poll::Pending => pending = true,
+                        Poll::Failed(r) => return Poll::Failed(format!("motor {motor}: {r}")),
+                        Poll::Done(_) => {}
+                    }
+                }
+                if !pending {
+                    Poll::Done("all motions finished".into())
+                } else if now >= deadline {
+                    Poll::Failed(format!(
+                        "timeout: motions not finished after {:.1} s",
+                        timeout.as_secs_f64()
+                    ))
+                } else {
+                    Poll::Pending
+                }
+            }
             Active::Wait { until } => {
                 if now >= until {
                     Poll::Done(String::new())
@@ -784,10 +1055,14 @@ impl Player {
         None
     }
 
-    /// Sends the proper stop for everything the player started that may still run.
+    /// Sends the proper stop for everything the player started that may still run, and
+    /// switches sync mode off where a `parallel` step left it on.
     fn send_stops(&mut self, sink: &mut impl CommandSink) {
         let acc = self.program.stop_acc;
         for (&motor, slot) in &mut self.slots {
+            if std::mem::take(&mut slot.sync_armed) {
+                sink.send_command(motor, Command::SetSyncMode(false));
+            }
             match slot.running {
                 Running::Idle | Running::SpeedStopping => {}
                 Running::Speed => sink.send_command(motor, motion::stop_speed_mode(acc)),

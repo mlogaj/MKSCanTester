@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use mks_protocol::{Command, Direction, MAX_SPEED_RPM, Microstep};
 
-use super::format::{Defaults, MoveMode, MoveStep, SequenceFile, Step, StepKind, Unit};
+use super::format::{
+    Defaults, MoveMode, MoveStep, ParallelStep, SequenceFile, Step, StepKind, Unit,
+};
 use super::lines::{LineMap, Seg};
 use crate::motion::{self, Rotation, SpeedLimit};
 use crate::settings::MAX_MOTOR_ID;
@@ -99,6 +101,12 @@ pub enum Action {
         /// Give up after this time.
         timeout: Duration,
     },
+    /// Wait for the motions of all motors the sequence started to finish
+    /// (`wait_complete: { motor: all }`, #17).
+    WaitCompleteAll {
+        /// Give up after this time.
+        timeout: Duration,
+    },
     /// Go home (`91H`).
     Home {
         /// Target motor.
@@ -131,7 +139,7 @@ impl Action {
             | Action::Home { motor }
             | Action::Stop { motor, .. }
             | Action::SetZero { motor } => Some(motor),
-            Action::Wait { .. } => None,
+            Action::Wait { .. } | Action::WaitCompleteAll { .. } => None,
         }
     }
 }
@@ -152,6 +160,15 @@ pub enum Op {
     LoopEnd {
         /// Index of the matching start.
         start: usize,
+    },
+    /// Start of a `parallel` group (#17): the entries up to (excluding) `end` are
+    /// [`Action::Move`] / [`Action::Speed`] of different motors, started together. The
+    /// player executes them as one step and continues at `end`.
+    Parallel {
+        /// Synchronized start with `4AH`/`4BH`; otherwise back to back.
+        sync: bool,
+        /// Index after the last member.
+        end: usize,
     },
 }
 
@@ -458,19 +475,21 @@ impl Compiler<'_> {
                     depth,
                 );
             }
+            StepKind::WaitComplete(w) if step.is_all_motors() => {
+                let timeout = self.wait_complete_timeout(w.timeout_ms, &field("timeout_ms"));
+                self.push(
+                    Op::Action(Action::WaitCompleteAll { timeout }),
+                    format!(
+                        "wait_complete all motors (timeout {:.1} s)",
+                        timeout.as_secs_f64()
+                    ),
+                    path,
+                    depth,
+                );
+            }
             StepKind::WaitComplete(w) => {
                 let (motor, sfx) = self.motor(step, path);
-                let timeout = match w.timeout_ms {
-                    Some(0) => {
-                        self.issue(
-                            &field("timeout_ms"),
-                            "wait_complete.timeout_ms must be > 0".into(),
-                        );
-                        Duration::ZERO
-                    }
-                    Some(ms) => self.check_ms(ms, &field("timeout_ms"), "wait_complete.timeout_ms"),
-                    None => DEFAULT_WAIT_COMPLETE_TIMEOUT,
-                };
+                let timeout = self.wait_complete_timeout(w.timeout_ms, &field("timeout_ms"));
                 self.push(
                     Op::Action(Action::WaitComplete { motor, timeout }),
                     format!(
@@ -481,6 +500,7 @@ impl Compiler<'_> {
                     depth,
                 );
             }
+            StepKind::Parallel(par) => self.parallel(par, path, depth),
             StepKind::Stop(s) => {
                 let (motor, sfx) = self.motor(step, path);
                 let acc = s.acc.unwrap_or(default_acc);
@@ -531,6 +551,79 @@ impl Compiler<'_> {
                 };
             }
         }
+    }
+
+    fn wait_complete_timeout(&mut self, timeout_ms: Option<u64>, path: &[Seg]) -> Duration {
+        match timeout_ms {
+            Some(0) => {
+                self.issue(path, "wait_complete.timeout_ms must be > 0".into());
+                Duration::ZERO
+            }
+            Some(ms) => self.check_ms(ms, path, "wait_complete.timeout_ms"),
+            None => DEFAULT_WAIT_COMPLETE_TIMEOUT,
+        }
+    }
+
+    /// `parallel`: an [`Op::Parallel`] followed by its motions (see there).
+    fn parallel(&mut self, par: &ParallelStep, path: &[Seg], depth: usize) {
+        let steps_path = with(path, &["parallel", "steps"]);
+        if par.steps.is_empty() {
+            self.issue(&steps_path, "parallel has no steps".into());
+        }
+        let start = self.steps.len();
+        let label = if par.sync {
+            "parallel, synchronized start (4AH/4BH)"
+        } else {
+            "parallel, back to back"
+        };
+        self.push(
+            Op::Parallel {
+                sync: par.sync,
+                end: 0,
+            },
+            label.into(),
+            path,
+            depth,
+        );
+        let mut motors: Vec<u16> = Vec::new();
+        for (i, step) in par.steps.iter().enumerate() {
+            let mut p = steps_path.clone();
+            p.push(Seg::Index(i));
+            if !matches!(
+                step.kind,
+                StepKind::MoveRel(_) | StepKind::MoveAbs(_) | StepKind::Speed(_)
+            ) {
+                self.issue(
+                    &p,
+                    format!(
+                        "`{}` is not allowed in `parallel` (only move_rel, move_abs, speed)",
+                        step.kind.name()
+                    ),
+                );
+                continue;
+            }
+            let before = self.steps.len();
+            self.step(step, &p, depth + 1);
+            // The motor of the member (if it compiled).
+            let motor = self.steps[before..].iter().find_map(|s| match s.op {
+                Op::Action(a) => a.motor(),
+                _ => None,
+            });
+            if let Some(motor) = motor {
+                if motors.contains(&motor) {
+                    self.issue(
+                        &p,
+                        format!("motor {motor} appears twice in `parallel` (one motion per motor)"),
+                    );
+                }
+                motors.push(motor);
+            }
+        }
+        let end = self.steps.len();
+        self.steps[start].op = Op::Parallel {
+            sync: par.sync,
+            end,
+        };
     }
 
     fn move_step(
@@ -759,6 +852,69 @@ steps:
         let e = errors("name: ' '\nsteps:\n  - wait: 1\n  - stop: { motor: 0 }\n");
         assert_eq!(e.len(), 2, "{e:?}");
         assert_eq!(e[1].line, Some(4));
+    }
+
+    #[test]
+    fn parallel_and_wait_all() {
+        let src = "name: x\nsteps:\n  - parallel:\n      steps:\n        - move_rel: { distance: 90, motor: 1 }\n        - speed: { rpm: 100, motor: 2 }\n  - wait_complete: { motor: all }\n  - parallel: [ { move_abs: { position: 0, motor: 2 } } ]\n  - wait_complete:\n    motor: all\n";
+        let p = compile(src, &ctx()).expect("valid");
+        assert_eq!(p.motors, vec![1, 2]);
+        assert_eq!(p.steps[0].op, Op::Parallel { sync: true, end: 3 });
+        assert_eq!(p.steps[1].depth, 1);
+        assert!(matches!(
+            p.steps[2].op,
+            Op::Action(Action::Speed { motor: 2, .. })
+        ));
+        assert_eq!(
+            p.steps[3].op,
+            Op::Action(Action::WaitCompleteAll {
+                timeout: DEFAULT_WAIT_COMPLETE_TIMEOUT
+            })
+        );
+        assert_eq!(p.steps[4].op, Op::Parallel { sync: true, end: 6 });
+        assert!(matches!(
+            p.steps[6].op,
+            Op::Action(Action::WaitCompleteAll { .. })
+        ));
+        let p = compile(
+            "name: x\nsteps:\n  - parallel: { sync: false, steps: [ { speed: { rpm: 5 } } ] }\n",
+            &ctx(),
+        )
+        .expect("valid");
+        assert_eq!(
+            p.steps[0].op,
+            Op::Parallel {
+                sync: false,
+                end: 2
+            }
+        );
+    }
+
+    #[test]
+    fn parallel_errors() {
+        let e = errors(
+            "name: x\nsteps:\n  - parallel:\n      steps:\n        - move_rel: { distance: 90, motor: 2 }\n        - home\n        - speed: { rpm: 100, motor: 2 }\n",
+        );
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e[0].message.contains("`home` is not allowed"), "{e:?}");
+        assert_eq!(e[0].line, Some(6));
+        assert!(e[1].message.contains("motor 2 appears twice"), "{e:?}");
+        assert_eq!(e[1].line, Some(7));
+        let e = errors("name: x\nsteps:\n  - parallel: { steps: [] }\n");
+        assert!(e[0].message.contains("no steps"), "{e:?}");
+        let e = errors("name: x\nsteps:\n  - home: { motor: all }\n");
+        assert!(e[0].message.contains("invalid type"), "{e:?}");
+        let e = errors("name: x\nsteps:\n  - home:\n    motor: all\n");
+        assert!(
+            e[0].message.contains("only supported by `wait_complete`"),
+            "{e:?}"
+        );
+        let e = errors("name: x\nsteps:\n  - wait_complete: { motor: everything }\n");
+        assert!(e[0].message.contains("motor ID or `all`"), "{e:?}");
+        let e = errors(
+            "name: x\nsteps:\n  - parallel: { steps: [ { speed: { rpm: 5 } } ] }\n    motor: 2\n",
+        );
+        assert!(e[0].message.contains("does not address a motor"), "{e:?}");
     }
 
     #[test]

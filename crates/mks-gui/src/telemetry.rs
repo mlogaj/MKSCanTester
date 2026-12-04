@@ -21,8 +21,13 @@
 //! polling automatically when the bus or the motor is slow. Responses are matched by
 //! [`RequestId`]; answers to outdated requests (after a reset) are ignored.
 //!
-//! Polling pauses while disconnected. Connecting again or selecting another motor ID
-//! resets the telemetry.
+//! Polling pauses while disconnected. Connecting again or giving a [`Poller`] another
+//! motor ID resets the telemetry.
+//!
+//! With several motors (#17) the application uses [`crate::fleet::MultiPoller`]: one
+//! `Poller` per watched motor, rounds scheduled under a request budget (the selected
+//! motor at the poll interval, the others round-robin at a lower rate). Switching the
+//! selected motor does not reset the telemetry of a watched motor.
 //!
 //! # Communication-timeout safety rule
 //!
@@ -581,9 +586,26 @@ impl Poller {
         config: &PollConfig,
         sink: &mut impl RequestSink,
     ) {
+        if self.prepare(now, connected, motor_id, config) && self.is_due(now) {
+            self.send_round(now, config.interval, sink);
+        }
+    }
+
+    /// The bookkeeping part of [`Poller::tick`] without sending a round: pauses while
+    /// disconnected, resets on (re)activation or a motor change, expires lost requests
+    /// and evaluates the communication-timeout rule. Returns `true` while polling is
+    /// active. Used by [`crate::fleet::MultiPoller`], which decides itself when a round
+    /// is sent (request budget).
+    pub fn prepare(
+        &mut self,
+        now: Instant,
+        connected: bool,
+        motor_id: u16,
+        config: &PollConfig,
+    ) -> bool {
         if !connected {
             self.pause();
-            return;
+            return false;
         }
         if !self.active || motor_id != self.telemetry.motor_id {
             self.reset(motor_id);
@@ -594,11 +616,18 @@ impl Poller {
         self.timeout = config.request_timeout();
         self.expire_lost_requests(now);
         self.evaluate_comm(now, config);
+        true
+    }
 
-        let due = self.next_round.is_none_or(|t| now >= t);
-        if !due {
-            return;
-        }
+    /// `true` if polling is active and the next round is due at `now`.
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.active && self.next_round.is_none_or(|t| now >= t)
+    }
+
+    /// Sends one poll round (fast kinds plus the next slow kind) and schedules the next
+    /// one `interval` later. Call only after [`Poller::prepare`] returned `true`.
+    pub fn send_round(&mut self, now: Instant, interval: Duration, sink: &mut impl RequestSink) {
+        let motor_id = self.telemetry.motor_id;
         let slow = PollKind::SLOW[self.slow_index % PollKind::SLOW.len()];
         self.slow_index = (self.slow_index + 1) % PollKind::SLOW.len();
         for kind in PollKind::FAST.into_iter().chain([slow]) {
@@ -615,12 +644,8 @@ impl Poller {
             self.telemetry.requests_sent += 1;
         }
         // Keep the cadence, but never try to catch up with missed rounds.
-        let next = self.next_round.unwrap_or(now) + config.interval;
-        self.next_round = Some(if next <= now {
-            now + config.interval
-        } else {
-            next
-        });
+        let next = self.next_round.unwrap_or(now) + interval;
+        self.next_round = Some(if next <= now { now + interval } else { next });
     }
 
     /// Processes a worker event: poll responses, motion commands sent to the motor and

@@ -77,6 +77,9 @@ pub struct TabContext<'a> {
     /// Live telemetry of the selected motor (position, speed, status, history), see
     /// [`crate::telemetry`].
     pub telemetry: &'a MotorTelemetry,
+    /// Live telemetry of all watched motors, by ascending ID, including the selected one
+    /// (#17; may be empty in tests).
+    pub fleet: &'a [&'a MotorTelemetry],
     /// Persisted motion settings: soft speed limit, speed-mode and jog parameters (#9).
     pub motion: &'a mut MotionSettings,
     /// Set by a tab (see [`TabContext::request_emergency_stop`]); the application runs
@@ -127,7 +130,7 @@ impl Tabs {
     /// (plot cache and CSV recording, #15).
     pub fn show(&mut self, ui: &mut egui::Ui, tab: Tab, ctx: &mut TabContext<'_>) {
         let target = self.position.active_target(ctx.motor_id);
-        self.charts.update(ctx.telemetry, target);
+        self.charts.update_fleet(ctx.fleet, ctx.telemetry, target);
         // The sequence player runs whichever tab is shown (#16).
         self.sequences.tick(ui.ctx(), ctx);
         if tab != Tab::Control {
@@ -164,6 +167,12 @@ impl Tabs {
     /// Motors addressed by the running sequence (they get the emergency stop as well).
     pub fn sequence_motors(&self) -> Vec<u16> {
         self.sequences.active_motors()
+    }
+
+    /// Motors a running synchronized sequence step switched to sync mode (`4AH 01`) and
+    /// not back yet; the global STOP switches it off after the emergency stop.
+    pub fn sequence_sync_armed(&self) -> Vec<u16> {
+        self.sequences.sync_armed_motors()
     }
 
     /// Runs the background work of the Configuration tab (parameter read/write queue,

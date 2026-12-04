@@ -19,10 +19,20 @@
 //! pan are disabled. **Pause** freezes the view (data keeps being collected and recorded)
 //! and enables zoom (wheel, right-drag box) and pan (drag); **Reset view** restores the
 //! frozen window with automatic y scaling.
+//!
+//! # Several motors (#17)
+//!
+//! Every watched motor has its own plot cache (fed every frame, kept while another motor
+//! is selected); all caches share one time axis. With more than one watched motor the
+//! toolbar offers a checkbox per motor: the plotted motors are overlaid, one colour per
+//! motor (legend), the selected motor always included. The readout shows the selected
+//! motor in full and position/speed of the other plotted motors. The move target and the
+//! CSV recording belong to the selected motor only.
 
 pub mod record;
 pub mod series;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -137,10 +147,34 @@ struct Status {
     is_error: bool,
 }
 
+/// Line colours of the motors when several motors are plotted (by position of the motor
+/// ID among the watched motors).
+const MOTOR_COLORS: [Color32; 8] = [
+    Color32::from_rgb(70, 140, 230),
+    Color32::from_rgb(230, 140, 40),
+    Color32::from_rgb(60, 170, 90),
+    Color32::from_rgb(170, 100, 210),
+    Color32::from_rgb(210, 70, 90),
+    Color32::from_rgb(40, 170, 170),
+    Color32::from_rgb(170, 120, 60),
+    Color32::from_rgb(130, 130, 130),
+];
+
 /// State of the Charts tab.
 #[derive(Debug, Default)]
 pub struct ChartsTab {
-    cache: SeriesCache,
+    /// Plot data per watched motor (#17), kept while another motor is selected.
+    caches: BTreeMap<u16, SeriesCache>,
+    /// The selected motor (its cache feeds the readout, target and recording).
+    selected: u16,
+    /// Common time zero of all caches.
+    origin: Option<Instant>,
+    /// Position unit of all caches.
+    unit: PositionUnit,
+    /// Watched motors the user excluded from the plots.
+    hidden: BTreeSet<u16>,
+    /// Shown while the selected motor has no cache yet.
+    empty: SeriesCache,
     window: TimeWindow,
     visible: Visible,
     /// Frozen right edge of the view (chart seconds) while paused.
@@ -161,8 +195,55 @@ impl ChartsTab {
     /// frame, also while the tab is hidden; `target` is the target (encoder counts) of a
     /// move running on the Position tab.
     pub fn update(&mut self, telemetry: &MotorTelemetry, target: Option<i64>) {
+        self.update_fleet(&[telemetry], telemetry, target);
+    }
+
+    /// Like [`ChartsTab::update`] for all watched motors (#17): `fleet` holds the
+    /// telemetry of every watched motor, `selected` the one of the selected motor (it may
+    /// be part of `fleet`). Each motor has its own cache; all share one time axis. Caches
+    /// of motors no longer watched are dropped.
+    pub fn update_fleet(
+        &mut self,
+        fleet: &[&MotorTelemetry],
+        selected: &MotorTelemetry,
+        target: Option<i64>,
+    ) {
         let now = Instant::now();
-        self.cache.update(telemetry, target, now);
+        let mut all: Vec<&MotorTelemetry> = fleet.to_vec();
+        if !all.iter().any(|t| t.motor_id == selected.motor_id) {
+            all.push(selected);
+        }
+        self.selected = selected.motor_id;
+        self.caches
+            .retain(|id, _| all.iter().any(|t| t.motor_id == *id));
+        let unit = self.unit;
+        for t in &all {
+            self.caches.entry(t.motor_id).or_insert_with(|| {
+                let mut c = SeriesCache::default();
+                c.set_unit(unit);
+                c
+            });
+        }
+        if self.origin.is_none() {
+            // Time zero: the oldest sample not plotted yet of any motor.
+            self.origin = all
+                .iter()
+                .filter_map(|t| self.caches.get(&t.motor_id)?.first_pending(&t.history))
+                .min();
+        }
+        for t in &all {
+            if let Some(cache) = self.caches.get_mut(&t.motor_id) {
+                if let Some(origin) = self.origin {
+                    cache.adopt_origin(origin);
+                }
+                let target = target.filter(|_| t.motor_id == selected.motor_id);
+                cache.update(t, target, now);
+            }
+        }
+        if self.origin.is_none() {
+            self.origin = self.caches.values().filter_map(SeriesCache::origin).min();
+        }
+        let telemetry = selected;
         if let Some(rec) = &mut self.recording
             && let Err(e) = rec.recorder.ingest(&telemetry.history, now)
         {
@@ -180,13 +261,72 @@ impl ChartsTab {
         self.recording.is_some()
     }
 
+    /// The plot data of the selected motor.
+    fn cache(&self) -> &SeriesCache {
+        self.caches.get(&self.selected).unwrap_or(&self.empty)
+    }
+
+    /// The plot data of `motor`, if it is watched.
+    pub fn motor_cache(&self, motor: u16) -> Option<&SeriesCache> {
+        self.caches.get(&motor)
+    }
+
+    /// The plotted motors: the selected one first, then the other watched motors that
+    /// are not hidden.
+    pub fn plotted(&self) -> Vec<u16> {
+        let mut ids = vec![self.selected];
+        ids.extend(
+            self.caches
+                .keys()
+                .copied()
+                .filter(|id| *id != self.selected && !self.hidden.contains(id)),
+        );
+        ids
+    }
+
+    /// Line colour of `motor` when several motors are plotted.
+    fn motor_color(&self, motor: u16) -> Color32 {
+        let index = self.caches.keys().position(|id| *id == motor).unwrap_or(0);
+        MOTOR_COLORS[index % MOTOR_COLORS.len()]
+    }
+
+    /// Newest time of the plotted motors (chart seconds).
+    fn latest_x(&self) -> Option<f64> {
+        self.plotted()
+            .into_iter()
+            .filter_map(|id| self.caches.get(&id)?.latest_x())
+            .reduce(f64::max)
+    }
+
+    /// Oldest time of the plotted motors (chart seconds).
+    fn earliest_x(&self) -> Option<f64> {
+        self.plotted()
+            .into_iter()
+            .filter_map(|id| self.caches.get(&id)?.earliest_x())
+            .reduce(f64::min)
+    }
+
+    fn set_unit(&mut self, unit: PositionUnit) {
+        self.unit = unit;
+        for c in self.caches.values_mut() {
+            c.set_unit(unit);
+        }
+    }
+
+    fn clear(&mut self) {
+        for c in self.caches.values_mut() {
+            c.clear();
+        }
+        self.origin = None;
+    }
+
     /// Starts recording to `path` (only samples arriving from now on).
     pub fn start_recording(&mut self, path: PathBuf, telemetry: &MotorTelemetry) {
         let result = File::create(&path).and_then(|file| {
             Recorder::start(
                 BufWriter::new(file),
                 telemetry.history.next_seq(),
-                self.cache.unit(),
+                self.unit,
                 telemetry.microstep,
                 self.csv_format,
                 Instant::now(),
@@ -280,7 +420,7 @@ impl ChartsTab {
                 self.paused_at = if paused {
                     None
                 } else {
-                    Some(self.cache.latest_x().unwrap_or(0.0))
+                    Some(self.latest_x().unwrap_or(0.0))
                 };
                 self.reset_view = true;
             }
@@ -296,7 +436,7 @@ impl ChartsTab {
                 .on_hover_text("Remove the plotted data (does not affect a recording)")
                 .clicked()
             {
-                self.cache.clear();
+                self.clear();
                 self.paused_at = None;
                 self.reset_view = true;
             }
@@ -311,7 +451,7 @@ impl ChartsTab {
             ui.checkbox(&mut self.visible.angle_error, "Angle error");
             ui.separator();
             let label = ui.label("Unit:");
-            let mut unit = self.cache.unit();
+            let mut unit = self.unit;
             egui::ComboBox::from_id_salt("charts_unit")
                 .selected_text(unit.label())
                 .width(70.0)
@@ -322,11 +462,41 @@ impl ChartsTab {
                 })
                 .response
                 .labelled_by(label.id);
-            if unit != self.cache.unit() {
-                self.cache.set_unit(unit);
+            if unit != self.unit {
+                self.set_unit(unit);
                 self.reset_view = true;
             }
+            self.motor_picker(ui);
         });
+    }
+
+    /// One checkbox per watched motor (only with more than one watched motor).
+    fn motor_picker(&mut self, ui: &mut egui::Ui) {
+        if self.caches.len() < 2 {
+            return;
+        }
+        ui.separator();
+        ui.label("Motors:");
+        let ids: Vec<u16> = self.caches.keys().copied().collect();
+        for id in ids {
+            let selected = id == self.selected;
+            let mut shown = selected || !self.hidden.contains(&id);
+            let text = RichText::new(format!("M{id}"))
+                .strong()
+                .color(self.motor_color(id));
+            let response = ui
+                .add_enabled(!selected, egui::Checkbox::new(&mut shown, text))
+                .on_hover_text(format!("Plot motor {id} (overlay)"))
+                .on_disabled_hover_text("The selected motor is always plotted");
+            if response.changed() {
+                if shown {
+                    self.hidden.remove(&id);
+                } else {
+                    self.hidden.insert(id);
+                }
+                self.reset_view = true;
+            }
+        }
     }
 
     fn recording_bar(&mut self, ui: &mut egui::Ui, telemetry: &MotorTelemetry) {
@@ -389,21 +559,25 @@ impl ChartsTab {
 
     /// Values at the hovered time (or the newest values) and hints.
     fn readout(&self, ui: &mut egui::Ui, ctx: &TabContext<'_>) {
-        let unit = self.cache.unit();
-        let latest = self.cache.latest_x();
+        let unit = self.unit;
+        let latest = self.latest_x();
+        let plotted = self.plotted();
+        let overlay = plotted.len() > 1;
         // Values only where data exists (not when hovering empty parts of the time axis).
         let hover = self.hover_x.filter(|x| {
-            self.cache.earliest_x().is_some_and(|e| *x >= e)
-                && latest.is_some_and(|l| *x <= l + 0.5)
+            self.earliest_x().is_some_and(|e| *x >= e) && latest.is_some_and(|l| *x <= l + 0.5)
         });
         let at = hover.or(latest);
         let mut parts = Vec::new();
         if let Some(x) = at {
             let prefix = if hover.is_some() { "Cursor" } else { "Latest" };
             parts.push(format!("{prefix}: t = {x:.3} s"));
+            if overlay {
+                parts.push(format!("M{}:", self.selected));
+            }
             let value = |s: &Series| s.nearest(x).map(|p| p.y);
             if self.visible.position
-                && let Some(v) = value(self.cache.position())
+                && let Some(v) = value(self.cache().position())
             {
                 parts.push(format!(
                     "position {} {}",
@@ -414,23 +588,38 @@ impl ChartsTab {
             if self.visible.position
                 && self.visible.target
                 && let Some(t) = self
-                    .cache
+                    .cache()
                     .targets()
                     .iter()
                     .find(|t| (t.from..=t.to).contains(&x))
             {
-                let v = unit.from_encoder(t.counts, self.cache.microstep());
+                let v = unit.from_encoder(t.counts, self.cache().microstep());
                 parts.push(format!("target {} {}", format_value(v, unit), unit.label()));
             }
             if self.visible.speed
-                && let Some(v) = value(self.cache.speed())
+                && let Some(v) = value(self.cache().speed())
             {
                 parts.push(format!("speed {v:.0} rpm"));
             }
             if self.visible.angle_error
-                && let Some(v) = value(self.cache.angle_error())
+                && let Some(v) = value(self.cache().angle_error())
             {
                 parts.push(format!("angle error {v:.3} deg"));
+            }
+            for &id in plotted.iter().skip(1) {
+                let Some(cache) = self.caches.get(&id) else {
+                    continue;
+                };
+                let mut motor = Vec::new();
+                if let Some(v) = value(cache.position()) {
+                    motor.push(format!("{} {}", format_value(v, unit), unit.label()));
+                }
+                if let Some(v) = value(cache.speed()) {
+                    motor.push(format!("{v:.0} rpm"));
+                }
+                if !motor.is_empty() {
+                    parts.push(format!("M{id}: {}", motor.join(", ")));
+                }
             }
         } else if ctx.connected {
             parts.push("Waiting for data...".to_owned());
@@ -447,16 +636,17 @@ impl ChartsTab {
         };
         let mut hint =
             format!("{mode} Sample rate = poll interval (Settings); 10 ms gives 100 Hz.");
-        if self.cache.dropped() > 0 {
-            hint.push_str(&format!(" {} samples missed.", self.cache.dropped()));
+        let dropped: u64 = self.caches.values().map(SeriesCache::dropped).sum();
+        if dropped > 0 {
+            hint.push_str(&format!(" {dropped} samples missed."));
         }
         ui.label(RichText::new(hint).weak().small());
     }
 
     fn plots(&mut self, ui: &mut egui::Ui) {
         let live = self.paused_at.is_none();
-        let latest = self.paused_at.or_else(|| self.cache.latest_x());
-        let default_x = self.window.range(self.cache.earliest_x(), latest);
+        let latest = self.paused_at.or_else(|| self.latest_x());
+        let default_x = self.window.range(self.earliest_x(), latest);
         // Data range handed to the plots: the window while live; around the last view
         // while paused (so zooming out and panning show data).
         let data_x = if live || self.reset_view {
@@ -485,28 +675,61 @@ impl ChartsTab {
             ((ui.available_height() - spacing * (count as f32 - 1.0)) / count as f32).max(80.0);
         let buckets = (ui.available_width() as usize).max(100);
         let group = egui::Id::unique("charts_x_link");
-        let unit = self.cache.unit();
+        let unit = self.unit;
+        // (motor, cache, colour of the motor when overlaid)
+        let motors: Vec<(u16, &SeriesCache, Color32)> = self
+            .plotted()
+            .into_iter()
+            .filter_map(|id| Some((id, self.caches.get(&id)?, self.motor_color(id))))
+            .collect();
+        let overlay = motors.len() > 1;
+        let selected = self.cache();
+
+        // One line per plotted motor: the signal's own colour for a single motor, the
+        // motor colours (with legend) when several motors are overlaid.
+        let signal_lines = |name: &str,
+                            color: Color32,
+                            series: fn(&SeriesCache) -> &Series,
+                            extent: &mut Extent|
+         -> Vec<Line<'_>> {
+            motors
+                .iter()
+                .map(|(id, cache, motor_color)| {
+                    let slice = series(cache).window(data_x.0, data_x.1);
+                    extent.add(y_range(slice));
+                    if overlay {
+                        Line::new(format!("M{id}"), points(slice, buckets)).color(*motor_color)
+                    } else {
+                        Line::new(name, points(slice, buckets)).color(color)
+                    }
+                    .width(1.5)
+                })
+                .collect()
+        };
 
         let mut specs: Vec<PlotSpec<'_>> = Vec::new();
         if self.visible.position {
-            let mut lines = Vec::new();
             let mut extent = Extent::default();
-            let slice = self.cache.position().window(data_x.0, data_x.1);
-            extent.add(y_range(slice));
-            lines.push(
-                Line::new("Position", points(slice, buckets))
-                    .color(POSITION_COLOR)
-                    .width(1.5),
+            let mut lines = signal_lines(
+                "Position",
+                POSITION_COLOR,
+                SeriesCache::position,
+                &mut extent,
             );
             if self.visible.target {
-                for (i, t) in self.cache.targets().iter().enumerate() {
+                for (i, t) in selected.targets().iter().enumerate() {
                     if t.to < data_x.0 || t.from > data_x.1 {
                         continue;
                     }
-                    let y = unit.from_encoder(t.counts, self.cache.microstep());
+                    let y = unit.from_encoder(t.counts, selected.microstep());
                     extent.add(Some((y, y)));
+                    let name = if overlay {
+                        format!("Target M{}", self.selected)
+                    } else {
+                        "Target".to_owned()
+                    };
                     lines.push(
-                        Line::new("Target", vec![[t.from, y], [t.to.max(t.from), y]])
+                        Line::new(name, vec![[t.from, y], [t.to.max(t.from), y]])
                             .id(("charts_target", i))
                             .color(TARGET_COLOR)
                             .style(LineStyle::dashed_dense())
@@ -519,38 +742,36 @@ impl ChartsTab {
                 y_label: format!("position [{}]", unit.label()),
                 lines,
                 extent,
-                legend: self.visible.target && !self.cache.targets().is_empty(),
+                legend: overlay || (self.visible.target && !selected.targets().is_empty()),
             });
         }
         if self.visible.speed {
-            let slice = self.cache.speed().window(data_x.0, data_x.1);
+            let mut extent = Extent::default();
+            let lines = signal_lines("Speed", SPEED_COLOR, SeriesCache::speed, &mut extent);
             specs.push(PlotSpec {
                 id: "charts_speed",
                 y_label: "speed [rpm]".to_owned(),
-                lines: vec![
-                    Line::new("Speed", points(slice, buckets))
-                        .color(SPEED_COLOR)
-                        .width(1.5),
-                ],
-                extent: Extent(y_range(slice)),
-                legend: false,
+                lines,
+                extent,
+                legend: overlay,
             });
         }
         if self.visible.angle_error {
-            let slice = self.cache.angle_error().window(data_x.0, data_x.1);
+            let mut extent = Extent::default();
+            let lines = signal_lines(
+                "Angle error",
+                ERROR_COLOR,
+                SeriesCache::angle_error,
+                &mut extent,
+            );
             specs.push(PlotSpec {
                 id: "charts_angle_error",
                 y_label: "angle error [deg]".to_owned(),
-                lines: vec![
-                    Line::new("Angle error", points(slice, buckets))
-                        .color(ERROR_COLOR)
-                        .width(1.5),
-                ],
-                extent: Extent(y_range(slice)),
-                legend: false,
+                lines,
+                extent,
+                legend: overlay,
             });
         }
-
         let last = specs.len() - 1;
         let mut hover_x = None;
         let mut view_x = None;
@@ -713,7 +934,7 @@ mod tests {
         }
         let mut tab = ChartsTab::default();
         tab.update(&telemetry, Some(400_000));
-        assert_eq!(tab.cache.position().len(), 6_000);
+        assert_eq!(tab.cache().position().len(), 6_000);
         tab.window = TimeWindow::S60;
         let worker = WorkerHandle::spawn_with(
             Box::new(|_| Err(can_transport::TransportError::Disconnected)),
@@ -728,6 +949,7 @@ mod tests {
                         motor_id: 1,
                         worker: &mut state.worker,
                         telemetry: &state.telemetry,
+                        fleet: &[],
                         motion: &mut state.motion,
                         emergency_stop_requested: false,
                     };
