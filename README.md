@@ -1,11 +1,117 @@
 # MKS CAN Tester
 
 Desktop application for testing and demonstrating stepper motor control with the
-**MKS SERVO57D_CAN** driver connected to a PC via **MKS CANable Pro** (slcan or candleLight firmware).
+**MKS SERVO57D_CAN** driver (also SERVO42D_CAN) connected to a PC via an **MKS CANable Pro**
+USB–CAN adapter (slcan or candleLight firmware). Includes a command-line tool and a
+simulator, so everything can be tried without hardware.
 
-Written in Rust with an [egui](https://github.com/emilk/egui) GUI.
+Written in Rust with an [egui](https://github.com/emilk/egui) GUI. Runs on Windows and Linux.
 
-## Workspace
+![MKS CAN Tester running a demo sequence](docs/images/sequences.png)
+
+## Features
+
+- **Connect** through slcan (virtual COM port) or candleLight / gs_usb (WinUSB, no extra
+  driver) – or the built-in **simulator** with two motors.
+- **Bus scan** – find motors and read version, work mode, enable and calibration state.
+- **Live status** – position, speed, angle error, state, IO; polling up to 100 Hz.
+- **Control** – enable, press-and-hold jog, speed mode, decelerating and emergency stop.
+- **Position** – relative / absolute moves in degrees, revolutions, pulses or encoder counts.
+- **Configuration** – every driver parameter of the manual, read/write with change tracking,
+  JSON profiles, factory reset.
+- **Homing** – go home, zero point, limit switches, homing parameters, encoder calibration.
+- **Charts** – live position / speed / angle-error plots, CSV recording.
+- **Sequences** – scripted demos in YAML with a player; five examples built in.
+- **CAN log** – decoded traffic, filters, CSV export, raw frame sender.
+- **Safety** – global **STOP** button and `Esc`, emergency stop on communication loss and on
+  disconnect, soft speed limit, confirmations for risky operations.
+- **`mks-cli`** – command-line smoke tests (scan, status, move, speed, raw frames, monitor).
+
+## Quick start
+
+### 1. Get the application
+
+**Download** the latest release from
+[GitHub Releases](https://github.com/mlogaj/MKSCanTester/releases):
+
+- Windows: `mks-can-tester-<version>-windows-x86_64.zip` – unzip and run
+  `mks-can-tester.exe` (no installation; Windows may ask to confirm an unsigned app).
+- Linux: `mks-can-tester-<version>-linux-x86_64.tar.gz` – unpack and run `./mks-can-tester`
+  (needs a desktop session; see [Linux notes](docs/hardware.md#linux-notes) for adapter
+  permissions).
+
+Each archive contains both binaries, the documentation and the example sequences;
+`SHA256SUMS.txt` on the release page lists the checksums.
+
+**Or build from source** – requires [rustup](https://rustup.rs); the toolchain pinned in
+`rust-toolchain.toml` is installed automatically:
+
+```sh
+git clone https://github.com/mlogaj/MKSCanTester.git
+cd MKSCanTester
+cargo build --release              # binaries in target/release
+cargo run --release -p mks-gui     # start the GUI
+```
+
+On Linux install the GUI build dependencies first:
+`sudo apt-get install libxkbcommon-dev libgtk-3-dev libudev-dev`.
+
+### 2. Try it with the simulator
+
+No hardware needed: start the app, choose **Interface → Simulator**, press **Connect**, then
+**Scan…** – two simulated motors (IDs 1 and 2) appear. Enable the motor on the **Control**
+tab and hold a jog button, or run a demo on the **Sequences** tab.
+
+Shortcut: start with the environment variable `MKS_GUI_AUTOCONNECT=sim` to connect to the
+simulator automatically.
+
+### 3. Connect a real motor
+
+1. **Wire** the CANable Pro to the driver: CAN_H ↔ CANH, CAN_L ↔ CANL, GND ↔ GND, 120 Ω
+   termination at both ends of the bus; power the driver with 12–24 V.
+   → [Hardware guide](docs/hardware.md#wiring)
+2. **Prepare the driver** on its display menu: `Mode` = **`SR_vFOC`** (bus control – the factory
+   default `CR_vFOC` refuses CAN motion commands), `CanRate` = `500K`, `CanID` = `01`.
+   → [Preparing the driver](docs/hardware.md#preparing-the-driver-can-id-bitrate-work-mode)
+3. **Plug in** the adapter. slcan firmware shows up as a COM port; candleLight needs WinUSB,
+   which Windows normally binds automatically.
+   → [Firmware and drivers](docs/hardware.md#adapter-firmware-slcan-vs-candlelight)
+4. In the app select the **interface** (*slcan (CANable)* or *gs_usb (candleLight)*), the
+   **port / adapter** (CANables are marked `[CANable]`) and bitrate **500k**, then
+   **Connect**.
+5. Press **Scan…** – your motor appears; double-click it to select it.
+6. **Control** tab: switch **Enable** on, then hold **CW »** to jog – the motor turns while
+   the button is held. Or enter 90° on the **Position** tab and press **Move**.
+7. **STOP** (top right) or **Esc** stops the motor at any time.
+
+Nothing found? See [Troubleshooting](docs/user-guide.md#troubleshooting).
+
+### CLI quick start
+
+```console
+$ mks-cli ports                              # list adapters (nothing is opened)
+$ mks-cli -p COM5 scan                       # find motors (slcan on COM5, 500k)
+$ mks-cli -p COM5 status                     # status of motor 1
+$ mks-cli -p COM5 move rel 3200 --enable     # one revolution at 16 microsteps
+$ mks-cli -i gsusb -p 0 status               # candleLight adapter #0
+$ mks-cli -i sim status                      # simulator, no hardware
+```
+
+Ctrl+C during a motion sends an emergency stop. → [CLI reference](docs/cli.md)
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Hardware guide](docs/hardware.md) | Wiring, termination, power, driver menu (CAN ID, bitrate, work mode), slcan vs. candleLight, Windows drivers, Linux udev/dialout |
+| [User guide](docs/user-guide.md) | Every tab with screenshots, safety rules, sequence format, CSV and profile formats, environment variables, troubleshooting |
+| [CLI reference](docs/cli.md) | `mks-cli` options and subcommands with examples |
+| [Architecture](docs/architecture.md) | Crates, threading model, protocol reference, adding a transport, testing, release process |
+| [Changelog](CHANGELOG.md) | Changes per version |
+
+The protocol follows the *MKS SERVO42D/57D CAN User Manual V1.0.9* (Makerbase).
+
+## Development
 
 | Crate | Purpose |
 |---|---|
@@ -15,183 +121,11 @@ Written in Rust with an [egui](https://github.com/emilk/egui) GUI.
 | `crates/mks-cli` | Command-line tool for hardware smoke tests (`mks-cli`) |
 | `crates/mks-gui` | Desktop application (`mks-can-tester`) |
 
-## Simulator
-
-`crates/mks-sim` simulates one or more SERVO57D drivers on an in-process virtual CAN bus
-(`can_transport::virtual_bus`), so the CLI, the GUI and tests can run without hardware.
-The application gets a `VirtualEndpoint`, which implements the same `CanTransport` trait
-as the real adapters:
-
-```rust
-use std::time::Duration;
-use can_transport::CanTransport;
-use mks_protocol::{Command, Response};
-
-let (sim, mut bus) = mks_sim::connect([1, 3]);   // motors on CAN IDs 1 and 3
-bus.send(&Command::Enable(true).encode(1)?)?;
-let reply = bus.recv(Duration::from_millis(100))?;
-
-// Inject faults at runtime: locked rotor, muted/dropped replies, bad CRC, delay.
-sim.handle().set_stall(1, true);
-sim.handle().update_faults(3, |f| f.response_delay = Duration::from_millis(50));
-```
-
-Simulated motors start in `SR_vFOC` (bus control), disabled, at position 0. They answer
-every command of `mks-protocol` as described in the MKS CAN manual V1.0.9 (motion status
-started → completed, acceleration ramps, homing, calibration, stall protection, `8CH`
-response modes, sync mode, broadcast/group IDs never answered). For deterministic tests,
-drive a `mks_sim::SimMotor` directly with `handle_frame(frame, now)` and `tick(now)`.
-
-## Command-line tool (`mks-cli`)
-
-`mks-cli` checks hardware and protocol from a terminal. Global options (valid before or
-after the subcommand):
-
-| Option | Meaning |
-|---|---|
-| `-i, --interface slcan\|gsusb\|sim` | CAN interface (default `slcan`; `gsusb` = candleLight firmware over USB, `sim` = simulated motors with IDs 1 and 2) |
-| `-p, --port COM5` | Adapter: serial port for `slcan`, serial number or index for `gsusb` (`mks-cli ports` lists both) |
-| `-b, --bitrate 500k` | `125k`, `250k`, `500k` (default) or `1M` |
-| `--id 1` | CAN ID of the motor (default 1) |
-| `--timeout-ms 500` | How long to wait for a reply |
-| `-v` / `-vv` | Log to stderr; `-vv` shows every TX/RX frame |
-
-| Subcommand | What it does |
-|---|---|
-| `ports` | List serial ports (likely CANables first) and gs_usb adapters; nothing is opened |
-| `scan [--from 1 --to 16]` | Send "read version" (`40H`) to every ID and list the answers |
-| `status` | Version, enable, motor status, stall, speed, encoder, pulses, angle error, IO, bus power |
-| `enable on\|off` | Enable / disable the motor (`F3H`) |
-| `speed <rpm> [--acc 2] [--ccw] [--duration s] [--enable]` | Speed mode (`F6H`) until Ctrl+C or `--duration` |
-| `move rel <pulses> \| abs <position> [--speed 300 --acc 2 --max-wait 60 --enable]` | Position move (`FDH`/`FEH`), waits for "completed"; `rel` sign = direction (+ CCW, − CW) |
-| `stop [--acc 2]` | Decelerating stop (`F6H` with speed 0), waits until stopped |
-| `estop [--priority]` | Emergency stop (`F7H`) |
-| `read <name>` | Read a value (`speed`, `encoder`, `io`, …) or a parameter via `00H` (`work-mode`, `microstep`, `0x96:1`, …); `read list` shows all names |
-| `raw <hex…> [--crc]` | Send raw bytes to `--id` and print every decoded reply |
-| `monitor [--count n] [--duration s]` | Print every received frame with timestamp and decoded meaning |
-
-**Ctrl+C** during `speed`, `move` or `stop` sends an emergency stop (`F7H`) before the tool
-exits; for `speed` this is the normal way to end the run. A second Ctrl+C aborts at once.
-Exit codes: `0` success, `1` error (refused command, bad arguments, adapter problem),
-`2` no reply / timeout.
-
-```console
-$ mks-cli ports
-COM5 – CANable 2.0 (16D0:117E)  <- CANable
-
-$ mks-cli -p COM5 scan
-Scanning CAN IDs 1..=16 on slcan COM5 @ 500k …
-  ID    1: hw S57D_CAN, fw 1.0.9, boot 0x20, calibrated
-1 motor(s) found.
-
-$ mks-cli -p COM5 status
-Motor 1 (slcan COM5 @ 500k)
-  Version:      hw S57D_CAN, fw 1.0.9, boot 0x20, calibrated
-  Enabled:      no
-  Motor status: stopped
-  Stalled:      no
-  Speed:        0 rpm
-  Encoder:      0 counts (0.0000 rev, 0.00°)
-  Pulses:       0
-  Angle error:  0 (0.000°)
-  IO:           IN1=0 IN2=0 OUT1=0 OUT2=0
-  Bus power:    24.00 V, 0 mA
-
-$ mks-cli -p COM5 move rel 3200 --speed 600 --enable     # one revolution at 16 microsteps
-Motor 1 enabled.
-Motor 1: relative move by 3200 pulses @ 600 rpm, acc 2 – started
-Completed in 1.71 s, encoder 16384 counts (1.0000 rev).
-
-$ mks-cli -p COM5 speed 120 --ccw --duration 1.2
-Motor 1 running CCW at 120 rpm (acc 2). Stopping after 1.2 s, Ctrl+C = emergency stop.
-      1.0 s     79 rpm
-      1.2 s     95 rpm
-Motor 1 stopped.
-
-$ mks-cli -p COM5 read work-mode
-set work mode: SR_vFOC
-
-$ mks-cli -p COM5 raw F3 01 --crc
-TX 001#F301F5 enable motor
-RX 001#F301F5 enable: success
-
-$ mks-cli -p COM5 --id 7 status
-error: no reply from motor 7 to "read version" within 500 ms     # exit code 2
-```
-
-Every command also works without hardware: add `-i sim` (e.g. `mks-cli -i sim status`).
-Each invocation starts a fresh simulator, so motors are disabled at the start; use
-`--enable` on `move`/`speed`.
-
-## CAN adapter firmware: slcan vs. candleLight
-
-The CANable / CANable Pro can run one of two firmwares; both are supported.
-
-| | slcan | candleLight (gs_usb) |
-|---|---|---|
-| USB device | Virtual COM port (CDC ACM), `16D0:117E` | Vendor-specific USB device, `1D50:606F` |
-| Protocol | ASCII (Lawicel) over the serial port | Binary `gs_host_frame`s on bulk endpoints, setup via control requests |
-| Interface | `-i slcan -p COM5` / GUI "slcan (CANable)" | `-i gsusb -p <serial or index>` / GUI "gs_usb (candleLight)" |
-| Driver on Windows | Built-in `usbser` | WinUSB (see below) |
-| Linux | `/dev/ttyACM*` | The kernel `gs_usb` driver is detached automatically while the app uses the adapter (or use SocketCAN instead) |
-| Bus errors | Only via the status command | Error frames (bus off, error passive, no ACK) reported as they happen |
-| TX confirmation | None | Each frame is echoed once it was sent on the bus; missing echoes are reported |
-
-Flash candleLight from [candleLight_fw](https://github.com/candle-usb/candleLight_fw)
-(board `canable` for the CANable / CANable Pro) or with the
-[CANable updater](https://canable.io/updater/) ("candleLight" option).
-
-`mks-cli ports` lists both kinds; gs_usb adapters are shown with an index and their serial
-number, either of which selects the adapter:
-
-```console
-$ mks-cli ports
-COM3 – USB serial (0403:6001)
-gs_usb (candleLight) adapters – use `-i gsusb -p <serial or index>`:
-  [0] canable gs_usb – SN 0034002A5734570520383236 (1D50:606F)
-
-$ mks-cli -i gsusb -p 0 scan
-Scanning CAN IDs 1..=16 on gs_usb 0034002A5734570520383236 @ 500k …
-```
-
-In the GUI choose the interface "gs_usb (candleLight)"; the adapter combo box then lists the
-connected gs_usb adapters (Refresh re-enumerates them without opening anything).
-
-The bit timing is computed from the CAN clock and register limits the adapter reports
-(`BT_CONST`), with an 87.5 % sample point – e.g. 48 MHz (STM32F042, CANable / CANable Pro):
-500 kbit/s = prescaler 6, 16 tq, 1+13+2.
-
-### Windows driver for candleLight
-
-The app talks to the adapter through **WinUSB** (via the pure-Rust `nusb` crate; no libusb or
-extra DLL needed).
-
-* candleLight firmware contains Microsoft OS descriptors (string descriptor `0xEE`
-  "MSFT100" with compatible ID `WINUSB`), so Windows binds WinUSB automatically when the
-  adapter is plugged in – no driver installation is needed. In the Device Manager it appears
-  under "Universal Serial Bus devices" as e.g. "canable gs_usb".
-* Windows queries these descriptors only the first time a VID/PID/revision is seen. If the
-  adapter was plugged in before with another firmware, it may keep the old driver; uninstall
-  the device in the Device Manager (with "delete driver") and replug, or use Zadig.
-* Old firmware builds without these descriptors show up as an unknown device or with a
-  different driver. Install WinUSB with [Zadig](https://zadig.akeo.ie/): *Options → List All
-  Devices*, select the adapter (`1D50:606F`, interface 0 on composite devices), choose
-  **WinUSB** and *Replace Driver*. Updating the firmware is the better fix.
-* If opening fails with "WinUSB driver not installed" or "in use by another program", check
-  the driver as above and close other CAN tools (e.g. Cangaroo, python-can) that hold the
-  adapter.
-
-## Building
-
-Requires [rustup](https://rustup.rs). The toolchain is pinned in `rust-toolchain.toml`
-and installed automatically on the first build.
-
 ```sh
 cargo build --workspace            # debug build
-cargo test --workspace             # run tests
+cargo test --workspace             # run tests (all against the simulator)
 cargo run -p mks-gui               # start the GUI
 cargo run -p mks-cli -- --help     # CLI help
-cargo build --workspace --release  # release binaries in target/release
 ```
 
 Before pushing, run the same checks as CI:
@@ -202,11 +136,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Set `RUST_LOG=debug` to enable verbose logging.
-
-## Development
-
-Work is tracked in [GitHub issues](https://github.com/mlogaj/MKSCanTester/issues) grouped into milestones M0–M3.
+Set `RUST_LOG=debug` to enable verbose logging. Work is tracked in
+[GitHub issues](https://github.com/mlogaj/MKSCanTester/issues) grouped into milestones M0–M3.
+Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed – see
+[Architecture → Release](docs/architecture.md#release).
 
 ## License
 
