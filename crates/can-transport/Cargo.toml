@@ -13,6 +13,7 @@ thiserror.workspace = true
 tracing.workspace = true
 serialport.workspace = true
 crossbeam-channel.workspace = true
+nusb.workspace = true
 
 [lints]
 workspace = true

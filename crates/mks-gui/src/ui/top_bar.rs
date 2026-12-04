@@ -7,7 +7,7 @@ use eframe::egui::{self, Align, Layout, RichText};
 
 use super::DANGER;
 use crate::app::{App, ConnectionState};
-use crate::connection::Interface;
+use crate::connection::{GsUsbDeviceList, Interface, list_gs_usb_devices};
 use crate::settings::MAX_MOTOR_ID;
 
 /// Shows the top bar.
@@ -68,6 +68,7 @@ fn connection_controls(ui: &mut egui::Ui, app: &mut App) {
 
 fn interface_selector(ui: &mut egui::Ui, app: &mut App) {
     ui.label("Interface");
+    let before = app.settings.interface;
     egui::ComboBox::from_id_salt("interface")
         .selected_text(app.settings.interface.label())
         .width(150.0)
@@ -76,6 +77,58 @@ fn interface_selector(ui: &mut egui::Ui, app: &mut App) {
                 interface_entry(ui, &mut app.settings.interface, interface);
             }
         });
+    if app.settings.interface != before {
+        preselect_port(ui, app);
+    }
+}
+
+/// After an interface change, keeps the port setting if it names a device of the new
+/// interface, otherwise selects its first device (selection only, nothing is opened).
+fn preselect_port(ui: &egui::Ui, app: &mut App) {
+    let current = app.settings.port.as_deref();
+    match app.settings.interface {
+        Interface::Slcan => {
+            if !app
+                .ports
+                .ports
+                .iter()
+                .any(|p| Some(p.name.as_str()) == current)
+            {
+                app.settings.port = app.ports.ports.first().map(|p| p.name.clone());
+            }
+        }
+        Interface::GsUsb => {
+            let list = refresh_gs_usb(ui);
+            if current.is_none_or(|id| list.find(id).is_none()) {
+                app.settings.port = list.devices.first().map(|d| d.id());
+            }
+        }
+        Interface::Simulator => {}
+    }
+}
+
+/// Key of the cached gs_usb device list in egui's temporary memory.
+fn gs_usb_cache_id() -> egui::Id {
+    egui::Id::unique("gs_usb_devices")
+}
+
+/// Re-enumerates gs_usb adapters (no device is opened) and caches the result.
+fn refresh_gs_usb(ui: &egui::Ui) -> GsUsbDeviceList {
+    let list = list_gs_usb_devices();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(gs_usb_cache_id(), list.clone()));
+    list
+}
+
+/// The cached gs_usb device list, enumerated on first use.
+fn gs_usb_devices(ui: &egui::Ui) -> GsUsbDeviceList {
+    match ui
+        .ctx()
+        .data(|d| d.get_temp::<GsUsbDeviceList>(gs_usb_cache_id()))
+    {
+        Some(list) => list,
+        None => refresh_gs_usb(ui),
+    }
 }
 
 /// One interface entry; unavailable interfaces are shown disabled with the reason.
@@ -94,6 +147,10 @@ fn interface_entry(ui: &mut egui::Ui, selected: &mut Interface, interface: Inter
 }
 
 fn port_selector(ui: &mut egui::Ui, app: &mut App) {
+    if app.settings.interface == Interface::GsUsb {
+        gs_usb_selector(ui, app);
+        return;
+    }
     let uses_port = app.settings.interface.uses_serial_port();
     ui.add_enabled_ui(uses_port, |ui| {
         ui.label("Port");
@@ -150,6 +207,46 @@ fn port_entries(ui: &mut egui::Ui, app: &mut App) {
         if response.clicked() {
             app.settings.port = Some(port.name.clone());
         }
+    }
+}
+
+/// Adapter selector of the gs_usb interface (adapters listed by serial number).
+fn gs_usb_selector(ui: &mut egui::Ui, app: &mut App) {
+    let list = gs_usb_devices(ui);
+    let selected_text = match app.settings.port.as_deref() {
+        None => "– none –".to_owned(),
+        Some(id) => list
+            .find(id)
+            .map_or_else(|| format!("{id} (not found)"), |d| d.label()),
+    };
+    ui.label("Adapter");
+    egui::ComboBox::from_id_salt("gs_usb_device")
+        .selected_text(selected_text)
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            if let Some(error) = &list.error {
+                ui.colored_label(DANGER, error);
+            }
+            if list.devices.is_empty() {
+                ui.weak("No gs_usb (candleLight) adapters found");
+            }
+            for device in &list.devices {
+                let id = device.id();
+                let selected = app.settings.port.as_deref() == Some(id.as_str());
+                if ui
+                    .add(egui::Button::selectable(selected, device.label()))
+                    .clicked()
+                {
+                    app.settings.port = Some(id);
+                }
+            }
+        });
+    if ui
+        .button("Refresh")
+        .on_hover_text("Refresh the gs_usb adapter list (WinUSB driver required on Windows)")
+        .clicked()
+    {
+        refresh_gs_usb(ui);
     }
 }
 

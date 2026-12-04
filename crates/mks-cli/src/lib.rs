@@ -5,7 +5,7 @@
 //! commands in-process against the simulator:
 //!
 //! * [`args`] – `clap` definitions of the global options and subcommands
-//! * [`transport`] – opens slcan / simulator transports
+//! * [`transport`] – opens slcan / gs_usb / simulator transports
 //! * [`client`] – request/response helper (match replies by CAN ID + command code)
 //! * [`commands`] – the subcommands
 //! * [`params`] – names accepted by `read`

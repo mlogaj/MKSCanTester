@@ -14,7 +14,8 @@ pub struct Cli {
     #[arg(long, short = 'i', value_enum, default_value_t = Interface::Slcan, global = true)]
     pub interface: Interface,
 
-    /// Serial port of the slcan adapter (e.g. COM5 or /dev/ttyACM0), see `mks-cli ports`.
+    /// Adapter to use, see `mks-cli ports`: serial port for slcan (e.g. COM5 or /dev/ttyACM0),
+    /// serial number or index for gsusb.
     #[arg(long, short = 'p', global = true)]
     pub port: Option<String>,
 
@@ -44,7 +45,7 @@ pub struct Cli {
 pub enum Interface {
     /// CANable (or compatible) with slcan firmware on a serial port.
     Slcan,
-    /// CANable with candleLight (gs_usb) firmware – not implemented yet (#12).
+    /// CANable with candleLight (gs_usb) firmware, accessed over USB.
     Gsusb,
     /// In-process simulated motors with CAN IDs 1 and 2.
     Sim,
@@ -53,7 +54,7 @@ pub enum Interface {
 /// Subcommands.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Cmd {
-    /// List serial ports (likely CANable adapters first). Does not open any port.
+    /// List serial ports (likely CANable adapters first) and gs_usb adapters. Opens nothing.
     Ports,
     /// Find motors by sending "read version" to a range of CAN IDs.
     Scan {
