@@ -346,9 +346,10 @@ fn binary_exit_codes() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("no reply from motor 9"));
 
+    // gsusb without --port fails before touching any USB device.
     let o = bin().args(["-i", "gsusb", "status"]).output().expect("run");
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("not implemented yet (#12)"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--port is required for the gsusb"));
 
     // slcan without --port fails before touching any serial port.
     let o = bin().args(["status"]).output().expect("run");

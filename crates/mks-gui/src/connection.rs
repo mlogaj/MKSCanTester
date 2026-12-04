@@ -1,13 +1,14 @@
 //! Connection parameters and the single factory that opens a CAN transport.
 //!
 //! Every transport the GUI uses is created by [`open_transport`]. Adding a new interface
-//! (gs_usb from #12) means: make [`Interface::is_available`] return `true` for it and add one
-//! match arm to [`open_transport`].
+//! means: make [`Interface::is_available`] return `true` for it and add one match arm to
+//! [`open_transport`].
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use can_transport::gs_usb::{GsUsbDeviceInfo, GsUsbTransport};
 use can_transport::slcan::SlcanTransport;
 use can_transport::virtual_bus::VirtualEndpoint;
 use can_transport::{Bitrate, CanTransport, Frame, TransportError};
@@ -22,7 +23,7 @@ pub enum Interface {
     /// CANable (or compatible) with slcan firmware on a serial port.
     #[default]
     Slcan,
-    /// CANable with candleLight (gs_usb) firmware – planned in #12.
+    /// CANable with candleLight (gs_usb) firmware, accessed over USB.
     GsUsb,
     /// In-process simulated motors on a virtual bus (see [`SIMULATED_MOTOR_IDS`]).
     Simulator,
@@ -43,21 +44,22 @@ impl Interface {
 
     /// `true` if this build can open the interface.
     pub fn is_available(self) -> bool {
-        matches!(self, Interface::Slcan | Interface::Simulator)
+        self.unavailable_reason().is_none()
     }
 
     /// Why the interface is unavailable (shown as a tooltip), `None` if it is available.
     pub fn unavailable_reason(self) -> Option<&'static str> {
         match self {
             Interface::Slcan => None,
-            Interface::GsUsb => Some("coming with #12"),
+            Interface::GsUsb => None,
             Interface::Simulator => None,
         }
     }
 
-    /// `true` if the interface is addressed by a serial port name.
+    /// `true` if the interface is addressed by the port setting: a serial port name for slcan,
+    /// the adapter ID ([`GsUsbDeviceInfo::id`], serial number) for gs_usb.
     pub fn uses_serial_port(self) -> bool {
-        matches!(self, Interface::Slcan)
+        matches!(self, Interface::Slcan | Interface::GsUsb)
     }
 }
 
@@ -66,7 +68,8 @@ impl Interface {
 pub struct ConnectionSettings {
     /// Interface kind.
     pub interface: Interface,
-    /// Serial port name (e.g. `COM5`), ignored by interfaces that do not use one.
+    /// Serial port name (e.g. `COM5`) for slcan, adapter ID for gs_usb; ignored by the
+    /// simulator.
     pub port: String,
     /// CAN bitrate.
     pub bitrate: Bitrate,
@@ -87,11 +90,45 @@ pub fn open_transport(
             let transport = SlcanTransport::open(&settings.port, settings.bitrate)?;
             Ok(Box::new(transport))
         }
+        Interface::GsUsb => {
+            // Never fall back to "the first adapter": only the selected one is opened.
+            if settings.port.trim().is_empty() {
+                return Err(TransportError::Open("no gs_usb adapter selected".into()));
+            }
+            let transport = GsUsbTransport::open(&settings.port, settings.bitrate)?;
+            Ok(Box::new(transport))
+        }
         Interface::Simulator => Ok(Box::new(SimulatorTransport::start())),
-        Interface::GsUsb => Err(TransportError::Open(format!(
-            "{} is not available yet",
-            settings.interface.label()
-        ))),
+    }
+}
+
+/// gs_usb (candleLight) adapters found by [`list_gs_usb_devices`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GsUsbDeviceList {
+    /// Adapters, sorted by ID.
+    pub devices: Vec<GsUsbDeviceInfo>,
+    /// Error of the enumeration, if it failed.
+    pub error: Option<String>,
+}
+
+impl GsUsbDeviceList {
+    /// The adapter whose [`GsUsbDeviceInfo::id`] is `id`.
+    pub fn find(&self, id: &str) -> Option<&GsUsbDeviceInfo> {
+        self.devices.iter().find(|d| d.id() == id)
+    }
+}
+
+/// Enumerates gs_usb adapters. Only queries the OS; no device is opened.
+pub fn list_gs_usb_devices() -> GsUsbDeviceList {
+    match can_transport::gs_usb::list_devices() {
+        Ok(devices) => GsUsbDeviceList {
+            devices,
+            error: None,
+        },
+        Err(e) => GsUsbDeviceList {
+            devices: Vec::new(),
+            error: Some(e.to_string()),
+        },
     }
 }
 
@@ -184,16 +221,27 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_interfaces_report_errors() {
-        let interface = Interface::GsUsb;
-        assert!(!interface.is_available());
-        assert!(interface.unavailable_reason().is_some());
+    fn all_interfaces_are_available() {
+        for interface in Interface::ALL {
+            assert!(interface.is_available(), "{interface:?}");
+            assert_eq!(interface.unavailable_reason(), None);
+        }
+        assert!(Interface::GsUsb.uses_serial_port());
+        assert!(!Interface::Simulator.uses_serial_port());
+    }
+
+    #[test]
+    fn gs_usb_without_adapter_is_rejected_without_io() {
         let settings = ConnectionSettings {
-            interface,
-            port: String::new(),
+            interface: Interface::GsUsb,
+            port: "  ".into(),
             bitrate: Bitrate::K500,
         };
-        assert!(open_transport(&settings).is_err());
+        let err = open_transport(&settings).err().map(|e| e.to_string());
+        assert_eq!(
+            err.as_deref(),
+            Some("cannot open CAN adapter: no gs_usb adapter selected")
+        );
     }
 
     #[test]

@@ -16,16 +16,29 @@ use crate::client::Client;
 use crate::error::{CliError, is_interrupted};
 use crate::params::{READ_DEFS, ReadKind, lookup};
 
-/// `ports`: lists serial ports without opening them.
+/// `ports`: lists serial ports and gs_usb (candleLight) adapters without opening them.
 pub fn ports(out: &mut dyn Write) -> Result<()> {
     let ports = can_transport::slcan::list_ports().context("cannot list serial ports")?;
     if ports.is_empty() {
         writeln!(out, "No serial ports found.")?;
-        return Ok(());
     }
     for p in ports {
         let mark = if p.likely_canable { "  <- CANable" } else { "" };
         writeln!(out, "{}{mark}", p.label())?;
+    }
+    // A failing USB enumeration must not hide the serial ports listed above.
+    match can_transport::gs_usb::list_devices() {
+        Ok(devices) if devices.is_empty() => {}
+        Ok(devices) => {
+            writeln!(
+                out,
+                "gs_usb (candleLight) adapters – use `-i gsusb -p <serial or index>`:"
+            )?;
+            for (i, d) in devices.iter().enumerate() {
+                writeln!(out, "  [{i}] {}", d.label())?;
+            }
+        }
+        Err(e) => writeln!(out, "Cannot list gs_usb adapters: {e}")?,
     }
     Ok(())
 }

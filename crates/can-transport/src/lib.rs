@@ -2,7 +2,7 @@
 //!
 //! Implementations (one module each):
 //! * [`slcan`] – CANable with slcan firmware (virtual COM port)
-//! * `gs_usb` – CANable with candleLight firmware (planned)
+//! * [`gs_usb`] – CANable with candleLight firmware (USB, `nusb`)
 //! * [`virtual_bus`] – in-process bus used by the simulator and tests
 
 use std::fmt;
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 pub use mks_protocol::Frame;
 
+pub mod gs_usb;
 pub mod slcan;
 pub mod virtual_bus;
 

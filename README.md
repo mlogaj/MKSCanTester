@@ -49,8 +49,8 @@ after the subcommand):
 
 | Option | Meaning |
 |---|---|
-| `-i, --interface slcan\|gsusb\|sim` | CAN interface (default `slcan`; `gsusb` comes with #12, `sim` = simulated motors with IDs 1 and 2) |
-| `-p, --port COM5` | Serial port of the slcan adapter (`mks-cli ports` lists them) |
+| `-i, --interface slcan\|gsusb\|sim` | CAN interface (default `slcan`; `gsusb` = candleLight firmware over USB, `sim` = simulated motors with IDs 1 and 2) |
+| `-p, --port COM5` | Adapter: serial port for `slcan`, serial number or index for `gsusb` (`mks-cli ports` lists both) |
 | `-b, --bitrate 500k` | `125k`, `250k`, `500k` (default) or `1M` |
 | `--id 1` | CAN ID of the motor (default 1) |
 | `--timeout-ms 500` | How long to wait for a reply |
@@ -58,7 +58,7 @@ after the subcommand):
 
 | Subcommand | What it does |
 |---|---|
-| `ports` | List serial ports (likely CANables first); no port is opened |
+| `ports` | List serial ports (likely CANables first) and gs_usb adapters; nothing is opened |
 | `scan [--from 1 --to 16]` | Send "read version" (`40H`) to every ID and list the answers |
 | `status` | Version, enable, motor status, stall, speed, encoder, pulses, angle error, IO, bus power |
 | `enable on\|off` | Enable / disable the motor (`F3H`) |
@@ -122,6 +122,64 @@ error: no reply from motor 7 to "read version" within 500 ms     # exit code 2
 Every command also works without hardware: add `-i sim` (e.g. `mks-cli -i sim status`).
 Each invocation starts a fresh simulator, so motors are disabled at the start; use
 `--enable` on `move`/`speed`.
+
+## CAN adapter firmware: slcan vs. candleLight
+
+The CANable / CANable Pro can run one of two firmwares; both are supported.
+
+| | slcan | candleLight (gs_usb) |
+|---|---|---|
+| USB device | Virtual COM port (CDC ACM), `16D0:117E` | Vendor-specific USB device, `1D50:606F` |
+| Protocol | ASCII (Lawicel) over the serial port | Binary `gs_host_frame`s on bulk endpoints, setup via control requests |
+| Interface | `-i slcan -p COM5` / GUI "slcan (CANable)" | `-i gsusb -p <serial or index>` / GUI "gs_usb (candleLight)" |
+| Driver on Windows | Built-in `usbser` | WinUSB (see below) |
+| Linux | `/dev/ttyACM*` | The kernel `gs_usb` driver is detached automatically while the app uses the adapter (or use SocketCAN instead) |
+| Bus errors | Only via the status command | Error frames (bus off, error passive, no ACK) reported as they happen |
+| TX confirmation | None | Each frame is echoed once it was sent on the bus; missing echoes are reported |
+
+Flash candleLight from [candleLight_fw](https://github.com/candle-usb/candleLight_fw)
+(board `canable` for the CANable / CANable Pro) or with the
+[CANable updater](https://canable.io/updater/) ("candleLight" option).
+
+`mks-cli ports` lists both kinds; gs_usb adapters are shown with an index and their serial
+number, either of which selects the adapter:
+
+```console
+$ mks-cli ports
+COM3 – USB serial (0403:6001)
+gs_usb (candleLight) adapters – use `-i gsusb -p <serial or index>`:
+  [0] canable gs_usb – SN 0034002A5734570520383236 (1D50:606F)
+
+$ mks-cli -i gsusb -p 0 scan
+Scanning CAN IDs 1..=16 on gs_usb 0034002A5734570520383236 @ 500k …
+```
+
+In the GUI choose the interface "gs_usb (candleLight)"; the adapter combo box then lists the
+connected gs_usb adapters (Refresh re-enumerates them without opening anything).
+
+The bit timing is computed from the CAN clock and register limits the adapter reports
+(`BT_CONST`), with an 87.5 % sample point – e.g. 48 MHz (STM32F042, CANable / CANable Pro):
+500 kbit/s = prescaler 6, 16 tq, 1+13+2.
+
+### Windows driver for candleLight
+
+The app talks to the adapter through **WinUSB** (via the pure-Rust `nusb` crate; no libusb or
+extra DLL needed).
+
+* candleLight firmware contains Microsoft OS descriptors (string descriptor `0xEE`
+  "MSFT100" with compatible ID `WINUSB`), so Windows binds WinUSB automatically when the
+  adapter is plugged in – no driver installation is needed. In the Device Manager it appears
+  under "Universal Serial Bus devices" as e.g. "canable gs_usb".
+* Windows queries these descriptors only the first time a VID/PID/revision is seen. If the
+  adapter was plugged in before with another firmware, it may keep the old driver; uninstall
+  the device in the Device Manager (with "delete driver") and replug, or use Zadig.
+* Old firmware builds without these descriptors show up as an unknown device or with a
+  different driver. Install WinUSB with [Zadig](https://zadig.akeo.ie/): *Options → List All
+  Devices*, select the adapter (`1D50:606F`, interface 0 on composite devices), choose
+  **WinUSB** and *Replace Driver*. Updating the firmware is the better fix.
+* If opening fails with "WinUSB driver not installed" or "in use by another program", check
+  the driver as above and close other CAN tools (e.g. Cangaroo, python-can) that hold the
+  adapter.
 
 ## Building
 
