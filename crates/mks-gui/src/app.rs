@@ -20,7 +20,7 @@ use crate::scan::Scanner;
 use crate::settings::Settings;
 use crate::telemetry::Poller;
 use crate::ui;
-use crate::ui::tabs::{Tab, TabContext, Tabs};
+use crate::ui::tabs::{AppRequest, Tab, TabContext, Tabs};
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
 
 /// Environment variable for connecting to the simulator at startup (see module docs).
@@ -321,6 +321,25 @@ impl App {
         }
     }
 
+    /// Runs the background work of the tabs (parameter queue of the Configuration tab,
+    /// #13) and applies their requests.
+    fn update_tabs(&mut self) {
+        let requests = self.tabs.tick(
+            self.is_connected(),
+            !self.scanner.is_running(),
+            self.settings.motor_id,
+            &mut self.worker,
+            self.poller.telemetry_mut(),
+        );
+        for request in requests {
+            match request {
+                AppRequest::SelectMotor(id) => self.select_motor(id),
+                AppRequest::SetBitrate(bitrate) => self.settings.set_bitrate(bitrate),
+                AppRequest::Disconnect => self.disconnect(),
+            }
+        }
+    }
+
     /// Motors that receive an emergency stop on STOP and on disconnect.
     ///
     /// Multi-motor support (#17) extends this to all known motors.
@@ -395,6 +414,7 @@ impl eframe::App for App {
         self.process_worker_events();
         self.update_scan(ui.ctx());
         self.update_polling(ui.ctx());
+        self.update_tabs();
         self.handle_shortcuts(ui);
 
         ui::top_bar::show(ui, self);

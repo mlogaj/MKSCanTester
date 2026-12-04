@@ -25,6 +25,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 egui_extras = { version = "0.38", default-features = false }
 rfd = "0.17"
+serde_json = "1"
 
 [lints]
 workspace = true
