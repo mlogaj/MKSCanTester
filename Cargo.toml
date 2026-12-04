@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 # Internal crates
 mks-protocol = { path = "crates/mks-protocol" }
+can-transport = { path = "crates/can-transport" }
 
 # External crates
 thiserror = "2"
