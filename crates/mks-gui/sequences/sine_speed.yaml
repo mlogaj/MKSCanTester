@@ -1,0 +1,59 @@
+name: Sine speed profile
+description: >
+  A sine-shaped speed profile (amplitude 300 rpm, period about 5.5 s)
+  approximated by stepwise speed changes every 250 ms (15-degree samples); the
+  direction changes at the zero crossings. Two periods, then a stop.
+defaults:
+  acc: 240
+steps:
+  - enable
+  - loop:
+      count: 2
+      steps:
+        # Positive half wave (CCW).
+        - speed: { rpm: 78, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 150, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 212, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 260, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 290, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 300, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 290, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 260, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 212, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 150, dir: ccw }
+        - wait: 250
+        - speed: { rpm: 78, dir: ccw }
+        - wait: 250
+        # Negative half wave (CW).
+        - speed: { rpm: 78, dir: cw }
+        - wait: 250
+        - speed: { rpm: 150, dir: cw }
+        - wait: 250
+        - speed: { rpm: 212, dir: cw }
+        - wait: 250
+        - speed: { rpm: 260, dir: cw }
+        - wait: 250
+        - speed: { rpm: 290, dir: cw }
+        - wait: 250
+        - speed: { rpm: 300, dir: cw }
+        - wait: 250
+        - speed: { rpm: 290, dir: cw }
+        - wait: 250
+        - speed: { rpm: 260, dir: cw }
+        - wait: 250
+        - speed: { rpm: 212, dir: cw }
+        - wait: 250
+        - speed: { rpm: 150, dir: cw }
+        - wait: 250
+        - speed: { rpm: 78, dir: cw }
+        - wait: 250
+  - stop: { acc: 240 }

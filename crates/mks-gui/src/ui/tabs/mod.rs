@@ -16,7 +16,6 @@ pub mod charts;
 mod configuration;
 mod control;
 pub mod homing;
-mod placeholder;
 pub mod position;
 mod sequences;
 
@@ -129,6 +128,8 @@ impl Tabs {
     pub fn show(&mut self, ui: &mut egui::Ui, tab: Tab, ctx: &mut TabContext<'_>) {
         let target = self.position.active_target(ctx.motor_id);
         self.charts.update(ctx.telemetry, target);
+        // The sequence player runs whichever tab is shown (#16).
+        self.sequences.tick(ui.ctx(), ctx);
         if tab != Tab::Control {
             self.control.on_hidden(ctx);
         }
@@ -151,6 +152,18 @@ impl Tabs {
         self.position.on_event(event);
         self.homing.on_event(event);
         self.configuration.on_event(event);
+        self.sequences.on_event(event);
+    }
+
+    /// Aborts a running sequence without sending anything (#16); called by the global
+    /// STOP, the communication-timeout stop and on disconnect, before the emergency stop.
+    pub fn abort_sequence(&mut self, reason: &str) {
+        self.sequences.abort(reason);
+    }
+
+    /// Motors addressed by the running sequence (they get the emergency stop as well).
+    pub fn sequence_motors(&self) -> Vec<u16> {
+        self.sequences.active_motors()
     }
 
     /// Runs the background work of the Configuration tab (parameter read/write queue,

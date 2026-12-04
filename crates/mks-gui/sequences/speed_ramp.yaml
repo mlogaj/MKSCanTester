@@ -1,0 +1,25 @@
+name: Speed ramp
+description: >
+  Speed mode ramping up in steps of 100 rpm to 600 rpm and back down, then a
+  smooth stop.
+defaults:
+  acc: 200
+steps:
+  - enable
+  - speed: { rpm: 100, dir: cw }
+  - wait: 1000
+  - speed: { rpm: 200, dir: cw }
+  - wait: 1000
+  - speed: { rpm: 300, dir: cw }
+  - wait: 1000
+  - speed: { rpm: 400, dir: cw }
+  - wait: 1000
+  - speed: { rpm: 500, dir: cw }
+  - wait: 1000
+  - speed: { rpm: 600, dir: cw }
+  - wait: 2000
+  - speed: { rpm: 400, dir: cw }
+  - wait: 1000
+  - speed: { rpm: 200, dir: cw }
+  - wait: 1000
+  - stop: { acc: 200 }
