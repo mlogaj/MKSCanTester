@@ -4,6 +4,8 @@
 //! (gs_usb from #12) means: make [`Interface::is_available`] return `true` for it and add one
 //! match arm to [`open_transport`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use can_transport::slcan::SlcanTransport;
@@ -93,6 +95,22 @@ pub fn open_transport(
     }
 }
 
+/// The simulator of the open simulator connection (generation, handle).
+static ACTIVE_SIMULATOR: Mutex<Option<(u64, mks_sim::SimHandle)>> = Mutex::new(None);
+/// Generation counter so that an old connection cannot clear a newer one's handle.
+static SIMULATOR_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Handle to the motors of the currently open [`Interface::Simulator`] connection, for
+/// fault injection from the GUI (lock rotor, mute, trip stall protection). `None` while
+/// no simulator connection is open.
+pub fn active_simulator() -> Option<mks_sim::SimHandle> {
+    ACTIVE_SIMULATOR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|(_, handle)| handle.clone())
+}
+
 /// A virtual bus endpoint together with the simulator that owns the motors on that bus.
 ///
 /// The simulator thread lives exactly as long as the connection.
@@ -100,14 +118,31 @@ struct SimulatorTransport {
     // Field order matters: the endpoint is dropped before the simulator is stopped.
     endpoint: VirtualEndpoint,
     _simulator: mks_sim::Simulator,
+    generation: u64,
 }
 
 impl SimulatorTransport {
     fn start() -> Self {
         let (simulator, endpoint) = mks_sim::connect(SIMULATED_MOTOR_IDS);
+        let generation = SIMULATOR_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        *ACTIVE_SIMULATOR
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((generation, simulator.handle()));
         Self {
             endpoint,
             _simulator: simulator,
+            generation,
+        }
+    }
+}
+
+impl Drop for SimulatorTransport {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_SIMULATOR
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if active.as_ref().is_some_and(|(g, _)| *g == self.generation) {
+            *active = None;
         }
     }
 }

@@ -7,6 +7,7 @@
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
+use crate::telemetry::MotorTelemetry;
 use crate::worker::{WorkerEvent, WorkerHandle};
 
 mod can_log;
@@ -73,6 +74,9 @@ pub struct TabContext<'a> {
     pub motor_id: u16,
     /// Communication worker for sending commands and requests.
     pub worker: &'a mut WorkerHandle,
+    /// Live telemetry of the selected motor (position, speed, status, history), see
+    /// [`crate::telemetry`].
+    pub telemetry: &'a MotorTelemetry,
 }
 
 impl TabContext<'_> {
