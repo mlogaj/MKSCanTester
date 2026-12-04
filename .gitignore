@@ -5,3 +5,4 @@
 .vscode/
 *.csv
 !**/testdata/*.csv
+.claude/

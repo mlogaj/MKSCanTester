@@ -1,14 +1,16 @@
 //! CAN transports behind the common [`CanTransport`] trait.
 //!
-//! Implementations (added by separate issues):
-//! * slcan – CANable with slcan firmware (virtual COM port)
-//! * gs_usb – CANable with candleLight firmware
-//! * virtual – in-process bus used by the simulator and tests
+//! Implementations (one module each):
+//! * [`slcan`] – CANable with slcan firmware (virtual COM port)
+//! * `gs_usb` – CANable with candleLight firmware (planned)
+//! * `virtual` – in-process bus used by the simulator and tests (planned)
 
 use std::fmt;
 use std::time::Duration;
 
 pub use mks_protocol::Frame;
+
+pub mod slcan;
 
 /// CAN bus bitrate.
 ///
@@ -99,6 +101,25 @@ pub enum TransportError {
     /// Underlying I/O error.
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl TransportError {
+    /// `true` if the transport is unusable after this error and must be reopened.
+    ///
+    /// Non-fatal errors (adapter rejected a command, bus warning, transient I/O such as a full
+    /// transmit queue) are reported once; the transport keeps working afterwards.
+    pub fn is_fatal(&self) -> bool {
+        match self {
+            TransportError::Open(_) | TransportError::Disconnected => true,
+            TransportError::Bus(_) | TransportError::Protocol(_) => false,
+            TransportError::Io(e) => !matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::Interrupted
+            ),
+        }
+    }
 }
 
 /// A bidirectional CAN connection.
