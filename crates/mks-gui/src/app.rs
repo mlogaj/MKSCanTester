@@ -270,7 +270,8 @@ impl App {
 
     /// Global STOP (button and `Esc`): emergency stop of the motors.
     ///
-    /// Later features hook in here as well (abort running sequences #16, stop jogging #9).
+    /// Later features hook in here as well (abort running sequences #16). A running jog
+    /// (#9) notices the emergency stop frame and is cancelled (`motion::jog`).
     pub fn emergency_stop(&mut self) {
         if !self.is_connected() {
             tracing::info!("STOP ignored: not connected");
@@ -378,8 +379,13 @@ impl App {
                 motor_id: self.settings.motor_id,
                 worker: &mut self.worker,
                 telemetry: self.poller.telemetry(),
+                motion: &mut self.settings.motion,
+                emergency_stop_requested: false,
             };
             self.tabs.show(ui, self.settings.selected_tab, &mut ctx);
+            if ctx.emergency_stop_requested {
+                self.emergency_stop();
+            }
         });
     }
 }

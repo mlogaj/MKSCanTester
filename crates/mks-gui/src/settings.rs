@@ -7,6 +7,7 @@ use can_transport::Bitrate;
 use serde::{Deserialize, Serialize};
 
 use crate::connection::Interface;
+use crate::motion::MotionSettings;
 use crate::scan::ScanConfig;
 use crate::telemetry::{
     COMM_TIMEOUT_RANGE_MS, DEFAULT_COMM_TIMEOUT_MS, DEFAULT_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS,
@@ -42,6 +43,8 @@ pub struct Settings {
     pub position_unit: PositionUnit,
     /// Parameters of the bus scan (#7).
     pub scan: ScanConfig,
+    /// Soft speed limit, speed-mode and jog parameters (#9).
+    pub motion: MotionSettings,
 }
 
 impl Default for Settings {
@@ -56,6 +59,7 @@ impl Default for Settings {
             comm_timeout_ms: DEFAULT_COMM_TIMEOUT_MS,
             position_unit: PositionUnit::default(),
             scan: ScanConfig::default(),
+            motion: MotionSettings::default(),
         }
     }
 }
@@ -109,6 +113,7 @@ impl Settings {
             .comm_timeout_ms
             .clamp(*COMM_TIMEOUT_RANGE_MS.start(), *COMM_TIMEOUT_RANGE_MS.end());
         self.scan = self.scan.sanitized();
+        self.motion = self.motion.sanitized();
         self
     }
 }

@@ -616,6 +616,7 @@ mod tests {
         tab: CanLogTab,
         worker: WorkerHandle,
         telemetry: crate::telemetry::MotorTelemetry,
+        motion: crate::motion::MotionSettings,
     }
 
     fn harness(state: State) -> Harness<'static, State> {
@@ -628,6 +629,8 @@ mod tests {
                         motor_id: 1,
                         worker: &mut state.worker,
                         telemetry: &state.telemetry,
+                        motion: &mut state.motion,
+                        emergency_stop_requested: false,
                     };
                     state.tab.ui(ui, &mut ctx);
                 },
@@ -664,6 +667,7 @@ mod tests {
             tab: CanLogTab::default(),
             worker: idle_worker(),
             telemetry: crate::telemetry::MotorTelemetry::new(1),
+            motion: crate::motion::MotionSettings::default(),
         });
         h.run();
         // The CAN ID is initialised from the selected motor.
@@ -701,6 +705,7 @@ mod tests {
             tab,
             worker: idle_worker(),
             telemetry: crate::telemetry::MotorTelemetry::new(1),
+            motion: crate::motion::MotionSettings::default(),
         });
         h.run();
         assert!(h.query_by_label("51 shown / 51 buffered").is_some());

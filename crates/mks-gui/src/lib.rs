@@ -6,10 +6,12 @@
 //! * [`settings`] – persisted UI settings
 //! * [`scan`] – bus scan and motor discovery (#7)
 //! * [`telemetry`] – live motor telemetry and the status poller (#8)
+//! * [`motion`] – motion commands, result tracking and jog (#9, shared with #10)
 //! * [`ui`] – the areas of the main window
 
 pub mod app;
 pub mod connection;
+pub mod motion;
 pub mod scan;
 pub mod settings;
 pub mod telemetry;
