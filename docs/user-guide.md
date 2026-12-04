@@ -218,24 +218,43 @@ Every frame sent and received, decoded.
 
 ## Multiple motors
 
-> *This section is completed together with multi-motor support (#17).*
+The tabs and the status panel always address the **selected motor** (Motor ID in the top
+bar). Additional motors can be **watched** at the same time:
 
-The selected **Motor ID** in the top bar determines which motor the tabs and the status
-panel address. Use the bus scan or the *N found* drop-down to switch between motors.
-Sequences can address several motors with `motor:` (see the [format](#sequence-file-format)).
+* **Motor list** – the collapsible *Motors (N)* section at the top of the status panel.
+  Add motors by ID or with **Add found (k)** after a bus scan; click a row to select that
+  motor, `x` removes it. Each row shows enabled / running / stalled, position, speed and
+  the age of the last answer (or *lost*). The selected motor is always watched; the list is
+  saved (max. 16 motors).
+* **Polling budget** – the selected motor is polled every *Interval*; all other watched
+  motors share one background round per interval and are polled in turn, each at most every
+  max(4 × interval, 200 ms). The bus load therefore stays bounded (at most two poll rounds
+  per interval) however many motors are watched. Switching the selection keeps the data of
+  the other motors.
+* **Charts** – with two or more watched motors a *Motors:* row appears; tick motors to
+  overlay them (one colour per motor, legend). CSV recording and the target line cover the
+  selected motor only.
+* **Sequences** – `motor: <id>` per step, `parallel:` steps for (synchronised) multi-motor
+  starts and `wait_complete: { motor: all }`; see the [format](#sequence-file-format) and
+  the built-in *Two motors* example.
 
 ## Safety
 
 The app follows these rules – know them before moving a real motor.
 
 * **STOP / Esc.** The red **STOP** button and the **Esc** key (works even while a text field
-  has focus) send an emergency stop `F7H` to the selected motor and to every motor of a
-  running sequence, and abort the sequence. `F7H` stops without a ramp – at high speed with a
-  large load this is a hard stop.
+  has focus) abort a running sequence and send an emergency stop `F7H` to the selected motor,
+  every watched motor and every motor of the sequence (each individually, so a missing
+  answer shows in the CAN log), followed by one `F7H` to broadcast ID 0 – executed by every
+  motor on the bus, so unwatched motors stop too. Motors left in sync mode by a `parallel`
+  step get `4AH 00`. `F7H` stops without a ramp – at high speed with a large load this is a
+  hard stop.
 * **Communication loss.** If the motor stops answering (at least 3 polls in a row fail
   **and** nothing was received for the *Comm timeout*, default 1000 ms) while it may be moving
   – a motion command was sent since the last good answer, or it last reported "running" – the
-  app sends **one emergency stop** and aborts a running sequence. If the bus itself is broken
+  app sends **one emergency stop** (to all watched and sequence motors, as STOP does) and
+  aborts a running sequence. Background motors are polled less often, so their loss is
+  detected later (about comm timeout + 3 background poll periods). If the bus itself is broken
   this frame may not arrive; the driver's own protections (stall protection, heartbeat
   timeout) are the second line of defence.
 * **Jog** runs only while a jog button is held. It stops (decelerating) when you release
@@ -293,6 +312,11 @@ the parameters as value. Unknown keys are errors.
 | `home` | `motor` | Go home `91H` with the parameters set on the driver (Homing tab); done when started |
 | `set_zero` | `motor` | Sets the current position as zero (`92H`) |
 | `loop` | `count` (≤ 10000), `steps` | Repeats the nested steps |
+| `parallel` | `sync` (default `true`), `steps` – or the short form `parallel: [...]` | Starts one `move_rel` / `move_abs` / `speed` per motor together. `sync: true` uses sync mode: `4AH 01` to each motor, the motion commands (answered "sync received"), one `4BH` to ID 0 starts all, then `4AH 00`. `sync: false` sends the commands back to back. Motions continue in the background |
+
+* `wait_complete: { motor: all }` (or `motor: all` next to it) waits for every motor the
+  sequence has addressed and fails as soon as one motion fails. `motor: all` is not allowed
+  on other steps.
 
 * `motor: <id>` may also be written as a second key next to the step name:
 
@@ -376,6 +400,7 @@ the application data directory under `~/.local/share`). Delete the file to reset
 | `MKS_GUI_TAB=<tab>` | debug | Start on a tab: `control`, `position`, `configuration`, `homing`, `charts`, `sequences`, `can_log` |
 | `MKS_GUI_SEQUENCE=<name>` | debug | Load a built-in sequence (e.g. `back_and_forth`) and run it once connected |
 | `MKS_GUI_CAN_LOG_DEMO=1` | debug | Send a few demo frames after connecting |
+| `MKS_GUI_WATCH=2[,3]` | debug | Add motors to the watch list at startup |
 
 Example (PowerShell): `$env:MKS_GUI_AUTOCONNECT='sim'; .\mks-can-tester.exe`
 

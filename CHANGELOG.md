@@ -47,9 +47,26 @@ with a built-in simulator.
   zoom/pan, CSV recording (standard or regional format).
 - **Sequences** (#16) – YAML sequence format with validation and line-numbered errors,
   player with run/pause/resume/stop, five built-in demo sequences.
-- **Multi-motor support** (#17) – *to be completed when #17 is merged.*
+- **Multi-motor support** (#17) – watched-motor list with per-motor telemetry and a bounded
+  polling budget, STOP / comm-loss stop for all watched motors plus broadcast `F7H`, chart
+  overlay of several motors, `parallel` sequence steps with sync mode (`4AH`/`4BH`) and
+  `wait_complete: { motor: all }`, built-in *Two motors* sequence.
 - **Release pipeline and documentation** (#18) – GitHub Actions release workflow (Windows
   zip and Linux tar.gz with checksums), application icon, About window with version and
   commit, README, hardware guide, user guide, CLI reference and architecture notes.
+
+### Verified on hardware
+
+SERVO57D_CAN with firmware 1.0.6 via MKS CANable Pro (candleLight / gs_usb firmware,
+WinUSB on Windows 11): adapter open and bit timing (48 MHz, 500 kbit/s, sample point
+87.5 %), bus scan, all read commands, speed mode start/stop, relative moves and stopping a
+running move. Findings fixed during the test:
+
+- The direction bit of `F6H`/`FDH` is `0` = CW, `1` = CCW (the manual's field definition
+  says the opposite; its example 11.1.3 is right). CCW increases the encoder value.
+- `40H` (read version) on firmware 1.0.6 answers with three firmware bytes and no
+  boot-version byte.
+- `38H` (bus voltage/current) is not answered by firmware 1.0.6; `mks-cli status` shows
+  "n/a" for such values.
 
 [0.1.0]: https://github.com/mlogaj/MKSCanTester/releases/tag/v0.1.0

@@ -19,7 +19,7 @@ after the subcommand):
 | `status` | Version, enable, motor status, stall, speed, encoder, pulses, angle error, IO, bus power |
 | `enable on\|off` | Enable / disable the motor (`F3H`) |
 | `speed <rpm> [--acc 2] [--ccw] [--duration s] [--enable]` | Speed mode (`F6H`) until Ctrl+C or `--duration` |
-| `move rel <pulses> \| abs <position> [--speed 300 --acc 2 --max-wait 60 --enable]` | Position move (`FDH`/`FEH`), waits for "completed"; `rel` sign = direction (+ CCW, − CW) |
+| `move rel <pulses> \| abs <position> [--speed 300 --acc 2 --max-wait 60 --enable --stop-after <s>]` | Position move (`FDH`/`FEH`), waits for "completed"; `rel` sign = direction (+ CCW, − CW). `--stop-after` stops the move after `<s>` seconds with the same command at speed 0. Put options before a negative value: `move rel --speed 30 -- -1600` |
 | `stop [--acc 2]` | Decelerating stop (`F6H` with speed 0), waits until stopped |
 | `estop [--priority]` | Emergency stop (`F7H`) |
 | `read <name>` | Read a value (`speed`, `encoder`, `io`, …) or a parameter via `00H` (`work-mode`, `microstep`, `0x96:1`, …); `read list` shows all names |

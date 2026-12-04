@@ -220,6 +220,14 @@ candleLight sources: [candleLight_fw](https://github.com/candle-usb/candleLight_
   closes the adapter (or after replugging).
 * The GUI needs a desktop session (X11 or Wayland). The CLI works over SSH.
 
+## Tested configuration
+
+The app was verified with a SERVO57D_CAN (firmware 1.0.6, `Mode` SR_vFOC, microstep 32,
+500 kbit/s, CAN ID 1) and an MKS CANable Pro that shipped with **candleLight** firmware
+(appears as *candleLight USB to CAN adapter*, 1D50:606F; Windows 11 bound WinUSB
+automatically, no Zadig needed). Firmware 1.0.6 does not answer `38H` (bus voltage /
+current) – the app shows "n/a" for it.
+
 ## First connection checklist
 
 1. Motor power on, display shows the angle; `Mode` = `SR_vFOC`, `CanRate` = `500K`,

@@ -21,11 +21,15 @@ Written in Rust with an [egui](https://github.com/emilk/egui) GUI. Runs on Windo
   JSON profiles, factory reset.
 - **Homing** – go home, zero point, limit switches, homing parameters, encoder calibration.
 - **Charts** – live position / speed / angle-error plots, CSV recording.
-- **Sequences** – scripted demos in YAML with a player; five examples built in.
+- **Sequences** – scripted demos in YAML with a player; built-in examples, synchronised
+  multi-motor starts.
+- **Multiple motors** – watch several motors at once, chart overlay, STOP for all of them.
 - **CAN log** – decoded traffic, filters, CSV export, raw frame sender.
 - **Safety** – global **STOP** button and `Esc`, emergency stop on communication loss and on
   disconnect, soft speed limit, confirmations for risky operations.
 - **`mks-cli`** – command-line smoke tests (scan, status, move, speed, raw frames, monitor).
+- **Verified on hardware** – SERVO57D_CAN (firmware 1.0.6) with an MKS CANable Pro
+  (candleLight), see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
