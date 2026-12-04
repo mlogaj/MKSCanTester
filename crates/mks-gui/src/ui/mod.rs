@@ -4,7 +4,9 @@
 //! * [`status_panel`] – left side panel with the motor status (#8)
 //! * [`status_bar`] – bottom bar with connection state and counters
 //! * [`tabs`] – the tabbed central area
+//! * [`scan_window`] – the bus scan window (#7)
 
+pub mod scan_window;
 pub mod status_bar;
 pub mod status_panel;
 pub mod tabs;

@@ -1,4 +1,5 @@
-//! Top bar: interface, port, bitrate, Connect/Disconnect, motor ID and the global STOP.
+//! Top bar: interface, port, bitrate, Connect/Disconnect, motor ID (with bus scan and
+//! quick pick of found motors) and the global STOP.
 
 use can_transport::Bitrate;
 use can_transport::slcan::PortInfo;
@@ -199,6 +200,41 @@ fn motor_id(ui: &mut egui::Ui, app: &mut App) {
             .speed(0.1),
     )
     .on_hover_text("CAN ID of the motor (1–2047)");
+    found_motor_picker(ui, app);
+    let scan_text = if app.scanner.is_running() {
+        "Scanning…"
+    } else {
+        "Scan…"
+    };
+    if ui
+        .selectable_label(app.scan_window_open, scan_text)
+        .on_hover_text("Find the motors on the bus (#7)")
+        .clicked()
+    {
+        app.scan_window_open = !app.scan_window_open;
+    }
+}
+
+/// Quick pick of the motors found by the last bus scan (hidden if none were found).
+fn found_motor_picker(ui: &mut egui::Ui, app: &mut App) {
+    let motors: Vec<(u16, String)> = app.scanner.found().map(|m| (m.id, m.summary())).collect();
+    if motors.is_empty() {
+        return;
+    }
+    let mut selected = app.settings.motor_id;
+    egui::ComboBox::from_id_salt("found_motors")
+        .selected_text(format!("{} found", motors.len()))
+        .width(70.0)
+        .show_ui(ui, |ui| {
+            for (id, summary) in &motors {
+                ui.selectable_value(&mut selected, *id, summary);
+            }
+        })
+        .response
+        .on_hover_text("Motors found by the last bus scan");
+    if selected != app.settings.motor_id {
+        app.select_motor(selected);
+    }
 }
 
 fn stop_button(ui: &mut egui::Ui, app: &mut App) {

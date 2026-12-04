@@ -6,6 +6,9 @@
 //!   (for screenshots and demos without clicking). Only the simulator can be
 //!   auto-connected; other values are ignored with a warning, so no real port is ever
 //!   opened this way.
+//! * `MKS_GUI_SCAN_ON_START=1` – open the bus scan window at startup and start a scan as
+//!   soon as the connection is up (debug aid for screenshots, combine with
+//!   `MKS_GUI_AUTOCONNECT=sim`).
 
 use std::time::Instant;
 
@@ -13,6 +16,7 @@ use can_transport::slcan::{PortInfo, list_ports};
 use eframe::egui;
 
 use crate::connection::{ConnectionSettings, Interface};
+use crate::scan::Scanner;
 use crate::settings::Settings;
 use crate::telemetry::Poller;
 use crate::ui;
@@ -21,6 +25,10 @@ use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
 
 /// Environment variable for connecting to the simulator at startup (see module docs).
 pub const AUTOCONNECT_ENV: &str = "MKS_GUI_AUTOCONNECT";
+
+/// Environment variable for opening the scan window and scanning at startup (see module
+/// docs).
+pub const SCAN_ON_START_ENV: &str = "MKS_GUI_SCAN_ON_START";
 
 /// State of the connection to the CAN adapter as seen by the GUI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +85,12 @@ pub struct App {
     pub session_start: Instant,
     /// Status polling and the live telemetry of the selected motor (#8).
     pub poller: Poller,
+    /// Bus scan (#7); keeps the results of the last scan.
+    pub scanner: Scanner,
+    /// `true` while the scan window is shown.
+    pub scan_window_open: bool,
+    /// Start a scan as soon as the connection is up ([`SCAN_ON_START_ENV`]).
+    scan_on_connect: bool,
     worker: WorkerHandle,
     tabs: Tabs,
 }
@@ -92,11 +106,15 @@ impl App {
             connection_lost: None,
             session_start: Instant::now(),
             poller: Poller::default(),
+            scanner: Scanner::default(),
+            scan_window_open: false,
+            scan_on_connect: false,
             worker: WorkerHandle::spawn(cc.egui_ctx.clone()),
             tabs: Tabs::default(),
         };
         app.refresh_ports();
         app.select_tab_from_env();
+        app.scan_on_start_from_env();
         app.autoconnect_from_env();
         app
     }
@@ -118,6 +136,56 @@ impl App {
         {
             Some(tab) => self.settings.selected_tab = tab,
             None => tracing::warn!("MKS_GUI_TAB: unknown tab '{wanted}'"),
+        }
+    }
+
+    /// Handles [`SCAN_ON_START_ENV`].
+    fn scan_on_start_from_env(&mut self) {
+        let enabled = std::env::var(SCAN_ON_START_ENV)
+            .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
+        if enabled {
+            tracing::info!("{SCAN_ON_START_ENV}: scanning once connected");
+            self.scan_window_open = true;
+            self.scan_on_connect = true;
+        }
+    }
+
+    /// Starts a bus scan with the configured parameters (#7).
+    pub fn start_scan(&mut self) {
+        if !self.is_connected() || self.scanner.is_running() {
+            return;
+        }
+        let config = self.settings.scan.sanitized();
+        self.settings.scan = config;
+        self.scanner.start(config, Instant::now(), &mut self.worker);
+    }
+
+    /// Cancels a running bus scan.
+    pub fn cancel_scan(&mut self) {
+        self.scanner.cancel(Instant::now());
+    }
+
+    /// Makes `id` the active motor; status polling restarts for it on the next tick.
+    pub fn select_motor(&mut self, id: u16) {
+        if (1..=crate::settings::MAX_MOTOR_ID).contains(&id) {
+            self.settings.motor_id = id;
+        }
+    }
+
+    /// Advances the bus scan and keeps the GUI repainting while it runs.
+    fn update_scan(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.scan_on_connect) {
+            if self.is_connected() {
+                self.start_scan();
+            } else {
+                // Not connected yet: try again next frame (only while a connect is pending).
+                self.scan_on_connect = self.connection == ConnectionState::Connecting;
+            }
+        }
+        let now = Instant::now();
+        self.scanner.tick(now, &mut self.worker);
+        if self.scanner.is_running() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
     }
 
@@ -232,6 +300,10 @@ impl App {
     fn update_polling(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let config = self.settings.poll_config();
+        // No new poll rounds while the bus scan runs (see `crate::scan`).
+        if self.scanner.is_running() {
+            return;
+        }
         self.poller.tick(
             now,
             self.is_connected(),
@@ -262,6 +334,7 @@ impl App {
         for event in events {
             self.apply_event(&event);
             self.poller.on_event(&event, now);
+            self.scanner.on_event(&event, now);
             self.tabs.on_event(&event);
         }
     }
@@ -314,6 +387,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.process_worker_events();
+        self.update_scan(ui.ctx());
         self.update_polling(ui.ctx());
         self.handle_shortcuts(ui);
 
@@ -322,6 +396,7 @@ impl eframe::App for App {
         ui::status_bar::show(ui, self);
         ui::status_panel::show(ui, self);
         self.show_central(ui);
+        ui::scan_window::show(ui, self);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
