@@ -1,15 +1,26 @@
 //! Application state and top-level layout.
+//!
+//! # Startup options
+//!
+//! * `MKS_GUI_AUTOCONNECT=sim` – select the simulator interface and connect at startup
+//!   (for screenshots and demos without clicking). Only the simulator can be
+//!   auto-connected; other values are ignored with a warning, so no real port is ever
+//!   opened this way.
 
 use std::time::Instant;
 
 use can_transport::slcan::{PortInfo, list_ports};
 use eframe::egui;
 
-use crate::connection::ConnectionSettings;
+use crate::connection::{ConnectionSettings, Interface};
 use crate::settings::Settings;
+use crate::telemetry::Poller;
 use crate::ui;
 use crate::ui::tabs::{TabContext, Tabs};
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
+
+/// Environment variable for connecting to the simulator at startup (see module docs).
+pub const AUTOCONNECT_ENV: &str = "MKS_GUI_AUTOCONNECT";
 
 /// State of the connection to the CAN adapter as seen by the GUI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +75,8 @@ pub struct App {
     pub connection_lost: Option<String>,
     /// Start of the session; reference point for relative timestamps.
     pub session_start: Instant,
+    /// Status polling and the live telemetry of the selected motor (#8).
+    pub poller: Poller,
     worker: WorkerHandle,
     tabs: Tabs,
 }
@@ -78,11 +91,30 @@ impl App {
             ports: PortList::default(),
             connection_lost: None,
             session_start: Instant::now(),
+            poller: Poller::default(),
             worker: WorkerHandle::spawn(cc.egui_ctx.clone()),
             tabs: Tabs::default(),
         };
         app.refresh_ports();
+        app.autoconnect_from_env();
         app
+    }
+
+    /// Handles [`AUTOCONNECT_ENV`]: connects to the simulator if it is set to `sim`.
+    fn autoconnect_from_env(&mut self) {
+        let Ok(value) = std::env::var(AUTOCONNECT_ENV) else {
+            return;
+        };
+        if matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "sim" | "simulator"
+        ) {
+            tracing::info!("{AUTOCONNECT_ENV}: connecting to the simulator");
+            self.settings.interface = Interface::Simulator;
+            self.connect();
+        } else {
+            tracing::warn!("{AUTOCONNECT_ENV}={value:?} ignored; only `sim` is supported");
+        }
     }
 
     /// `true` while a transport is open. Motion-related UI must be disabled otherwise.
@@ -160,6 +192,41 @@ impl App {
         }
     }
 
+    /// Sends "release stall protection" (`3DH`) to the selected motor and re-reads the
+    /// status right away.
+    pub fn release_stall_protection(&mut self) {
+        if !self.is_connected() {
+            return;
+        }
+        self.worker.send(WorkerCommand::Send {
+            id: self.settings.motor_id,
+            command: mks_protocol::Command::ReleaseStall,
+        });
+        self.poller.refresh_now(Instant::now());
+    }
+
+    /// Runs the status poller and applies the communication-timeout rule (see
+    /// [`crate::telemetry`]): an emergency stop when the motor stopped responding while it
+    /// may be moving.
+    fn update_polling(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let config = self.settings.poll_config();
+        self.poller.tick(
+            now,
+            self.is_connected(),
+            self.settings.motor_id,
+            &config,
+            &mut self.worker,
+        );
+        if self.poller.take_emergency_stop() {
+            tracing::warn!("motor not responding after a motion command: emergency stop");
+            self.emergency_stop();
+        }
+        if let Some(next) = self.poller.next_round() {
+            ctx.request_repaint_after(next.saturating_duration_since(now));
+        }
+    }
+
     /// Motors that receive an emergency stop on STOP and on disconnect.
     ///
     /// Multi-motor support (#17) extends this to all known motors.
@@ -170,8 +237,10 @@ impl App {
     /// Drains worker events and updates the state.
     fn process_worker_events(&mut self) {
         let events: Vec<WorkerEvent> = self.worker.poll_events().collect();
+        let now = Instant::now();
         for event in events {
             self.apply_event(&event);
+            self.poller.on_event(&event, now);
             self.tabs.on_event(&event);
         }
     }
@@ -214,6 +283,7 @@ impl App {
                 connected: self.is_connected(),
                 motor_id: self.settings.motor_id,
                 worker: &mut self.worker,
+                telemetry: self.poller.telemetry(),
             };
             self.tabs.show(ui, self.settings.selected_tab, &mut ctx);
         });
@@ -223,6 +293,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.process_worker_events();
+        self.update_polling(ui.ctx());
         self.handle_shortcuts(ui);
 
         ui::top_bar::show(ui, self);

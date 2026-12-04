@@ -7,6 +7,10 @@ use can_transport::Bitrate;
 use serde::{Deserialize, Serialize};
 
 use crate::connection::Interface;
+use crate::telemetry::{
+    COMM_TIMEOUT_RANGE_MS, DEFAULT_COMM_TIMEOUT_MS, DEFAULT_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS,
+    MIN_POLL_INTERVAL_MS, PollConfig, PositionUnit,
+};
 use crate::ui::tabs::Tab;
 
 /// Key under which [`Settings`] are stored.
@@ -29,6 +33,12 @@ pub struct Settings {
     pub motor_id: u16,
     /// Selected tab.
     pub selected_tab: Tab,
+    /// Status polling interval in ms, `MIN_POLL_INTERVAL_MS..=MAX_POLL_INTERVAL_MS`.
+    pub poll_interval_ms: u32,
+    /// Communication timeout in ms (see the safety rule in [`crate::telemetry`]).
+    pub comm_timeout_ms: u32,
+    /// Unit of the position shown in the status panel.
+    pub position_unit: PositionUnit,
 }
 
 impl Default for Settings {
@@ -39,6 +49,9 @@ impl Default for Settings {
             bitrate_bps: Bitrate::K500.bits_per_second(),
             motor_id: 1,
             selected_tab: Tab::default(),
+            poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
+            comm_timeout_ms: DEFAULT_COMM_TIMEOUT_MS,
+            position_unit: PositionUnit::default(),
         }
     }
 }
@@ -70,6 +83,11 @@ impl Settings {
         self.bitrate_bps = bitrate.bits_per_second();
     }
 
+    /// Polling timing for the [`crate::telemetry::Poller`].
+    pub fn poll_config(&self) -> PollConfig {
+        PollConfig::from_millis(self.poll_interval_ms, self.comm_timeout_ms)
+    }
+
     /// Replaces out-of-range values with defaults.
     fn sanitized(mut self) -> Self {
         if !(1..=MAX_MOTOR_ID).contains(&self.motor_id) {
@@ -80,6 +98,12 @@ impl Settings {
         if !self.interface.is_available() {
             self.interface = Interface::default();
         }
+        self.poll_interval_ms = self
+            .poll_interval_ms
+            .clamp(MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS);
+        self.comm_timeout_ms = self
+            .comm_timeout_ms
+            .clamp(*COMM_TIMEOUT_RANGE_MS.start(), *COMM_TIMEOUT_RANGE_MS.end());
         self
     }
 }
@@ -94,6 +118,8 @@ mod tests {
         assert_eq!(s.bitrate(), Bitrate::K500);
         assert_eq!(s.motor_id, 1);
         assert_eq!(s.interface, Interface::Slcan);
+        assert_eq!(s.poll_interval_ms, 100);
+        assert_eq!(s.poll_config(), PollConfig::default());
     }
 
     #[test]
@@ -101,9 +127,13 @@ mod tests {
         let s = Settings {
             bitrate_bps: 12_345,
             motor_id: 0,
+            poll_interval_ms: 1,
+            comm_timeout_ms: 1_000_000,
             ..Settings::default()
         }
         .sanitized();
+        assert_eq!(s.poll_interval_ms, MIN_POLL_INTERVAL_MS);
+        assert_eq!(s.comm_timeout_ms, 10_000);
         assert_eq!(s.bitrate(), Bitrate::K500);
         assert_eq!(s.bitrate_bps, 500_000);
         assert_eq!(s.motor_id, 1);
