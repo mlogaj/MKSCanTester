@@ -5,7 +5,9 @@
 //! * [`status_bar`] – bottom bar with connection state and counters
 //! * [`tabs`] – the tabbed central area
 //! * [`scan_window`] – the bus scan window (#7)
+//! * [`about`] – the About window (#18)
 
+pub mod about;
 pub mod scan_window;
 pub mod status_bar;
 pub mod status_panel;

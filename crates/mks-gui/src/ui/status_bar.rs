@@ -1,4 +1,5 @@
-//! Bottom status bar: connection state, TX/RX counters, error counter, last error.
+//! Bottom status bar: connection state, TX/RX counters, error counter, last error, and
+//! the About button.
 
 use eframe::egui::{self, Align, Layout, RichText};
 
@@ -13,10 +14,13 @@ pub fn show(ui: &mut egui::Ui, app: &App) {
             ui.separator();
             counters(ui, app);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                super::about::button(ui);
+                ui.separator();
                 ui.weak("Esc = STOP");
             });
         });
     });
+    super::about::show(ui.ctx());
 }
 
 fn connection_state(ui: &mut egui::Ui, state: &ConnectionState) {
