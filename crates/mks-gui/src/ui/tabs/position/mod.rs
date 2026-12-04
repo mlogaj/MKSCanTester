@@ -12,14 +12,15 @@ pub mod tracker;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
-use mks_protocol::{AckStatus, Command, MAX_SPEED_RPM, Microstep, Response};
+use mks_protocol::{MAX_SPEED_RPM, Microstep};
 
 use self::model::{MoveKind, MoveSpec, PlannedMove, QUICK_MOVES, Reference};
 use self::tracker::{MovePhase, MoveTracker, REPLY_TIMEOUT};
 use super::TabContext;
+use super::homing::zero::SetZeroControl;
 use crate::telemetry::PositionUnit;
 use crate::ui::{DANGER, OK, PENDING};
-use crate::worker::{RequestId, WorkerEvent};
+use crate::worker::WorkerEvent;
 
 /// State of the Position tab.
 #[derive(Debug)]
@@ -33,11 +34,8 @@ pub struct PositionTab {
     /// Deceleration used by the Stop button (0 = immediate).
     stop_acc: u8,
     tracker: MoveTracker,
-    /// "Set current position as zero" confirmation dialog is open.
-    confirm_zero: bool,
-    /// Pending `92H` request and the result of the last one.
-    zero_request: Option<RequestId>,
-    zero_result: Option<Result<(), String>>,
+    /// "Set current position as zero" (`92H`), shared with the Homing tab.
+    zero: SetZeroControl,
 }
 
 impl Default for PositionTab {
@@ -51,9 +49,7 @@ impl Default for PositionTab {
             acc: model::DEFAULT_ACC,
             stop_acc: model::DEFAULT_ACC,
             tracker: MoveTracker::default(),
-            confirm_zero: false,
-            zero_request: None,
-            zero_result: None,
+            zero: SetZeroControl::default(),
         }
     }
 }
@@ -62,26 +58,7 @@ impl PositionTab {
     /// Processes a worker event (also while the tab is hidden).
     pub fn on_event(&mut self, event: &WorkerEvent) {
         self.tracker.on_event(event, Instant::now());
-        match event {
-            WorkerEvent::Response { request_id, result }
-                if Some(*request_id) == self.zero_request =>
-            {
-                self.zero_request = None;
-                self.zero_result = Some(match result {
-                    Ok(frame) => match Response::decode(frame) {
-                        Ok(Response::Ack {
-                            status: AckStatus::Success,
-                            ..
-                        }) => Ok(()),
-                        Ok(r) => Err(format!("motor answered: {r}")),
-                        Err(e) => Err(format!("cannot decode answer: {e}")),
-                    },
-                    Err(e) => Err(e.to_string()),
-                });
-            }
-            WorkerEvent::Disconnected { .. } => self.zero_request = None,
-            _ => {}
-        }
+        self.zero.on_event(event);
     }
 
     /// Shows the tab.
@@ -111,11 +88,12 @@ impl PositionTab {
             ui.separator();
             self.status_section(ui, ctx, &gate);
             ui.separator();
-            ui.add_enabled_ui(gate.can_move && !self.tracker.is_active(), |ui| {
-                self.zero_section(ui);
-            });
+            self.zero
+                .button(ui, gate.can_move && !self.tracker.is_active());
         });
-        self.zero_dialog(ui, ctx);
+        let can_zero = ctx.connected && !self.tracker.is_active();
+        self.zero
+            .dialog(ui, "position", can_zero, ctx.worker, ctx.motor_id);
 
         if self.tracker.is_active() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -351,73 +329,6 @@ impl PositionTab {
         };
         let request_id = ctx.worker.request(m.motor_id, stop, REPLY_TIMEOUT);
         self.tracker.stop_sent(request_id);
-    }
-
-    fn zero_section(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui
-                .button("Set current position as zero…")
-                .on_hover_text("Sends 92H (manual 7.3.5); asks for confirmation first")
-                .clicked()
-            {
-                self.confirm_zero = true;
-            }
-            if self.zero_request.is_some() {
-                ui.spinner();
-            }
-            match &self.zero_result {
-                Some(Ok(())) => {
-                    ui.colored_label(OK, "zero point set");
-                }
-                Some(Err(e)) => {
-                    ui.colored_label(DANGER, format!("set zero failed: {e}"));
-                }
-                None => {}
-            }
-        });
-    }
-
-    fn zero_dialog(&mut self, ui: &mut egui::Ui, ctx: &mut TabContext<'_>) {
-        if !self.confirm_zero {
-            return;
-        }
-        let modal =
-            egui::Modal::new(egui::Id::unique("position_confirm_zero")).show(ui.ctx(), |ui| {
-                ui.set_max_width(340.0);
-                ui.heading("Set zero point?");
-                ui.label(format!(
-                    "The current position of motor {} becomes 0. Absolute targets and the \
-                 displayed position refer to the new zero.",
-                    ctx.motor_id
-                ));
-                ui.add_space(8.0);
-                let mut decision = None;
-                ui.horizontal(|ui| {
-                    if ui.button("Set zero").clicked() {
-                        decision = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        decision = Some(false);
-                    }
-                });
-                decision
-            });
-        let decision = modal.inner.or(modal.should_close().then_some(false));
-        match decision {
-            Some(true) => {
-                self.confirm_zero = false;
-                if ctx.connected {
-                    self.zero_result = None;
-                    self.zero_request = Some(ctx.worker.request(
-                        ctx.motor_id,
-                        Command::SetZero,
-                        REPLY_TIMEOUT,
-                    ));
-                }
-            }
-            Some(false) => self.confirm_zero = false,
-            None => {}
-        }
     }
 }
 

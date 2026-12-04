@@ -15,7 +15,7 @@ mod can_log;
 mod charts;
 mod configuration;
 mod control;
-mod homing;
+pub mod homing;
 mod placeholder;
 pub mod position;
 mod sequences;
@@ -135,6 +135,7 @@ impl Tabs {
         self.control.on_event(event);
         self.can_log.on_event(event);
         self.position.on_event(event);
+        self.homing.on_event(event);
     }
 }
 
