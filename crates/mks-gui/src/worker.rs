@@ -10,7 +10,8 @@
 //! * Request/response (bus scan #7, status polling #8, reading parameters #13):
 //!   [`WorkerHandle::request`] sends a command and the worker answers with exactly one
 //!   [`WorkerEvent::Response`] carrying the first matching reply (same CAN ID and command
-//!   code) or a [`RequestError`] (timeout, not connected, …). All frames are additionally
+//!   code; for `00H` read-parameter requests the parameter's code) or a [`RequestError`]
+//!   (timeout, not connected, …). All frames are additionally
 //!   reported as [`WorkerEvent::FrameTx`] / [`WorkerEvent::FrameRx`] for the CAN log.
 
 use std::thread::JoinHandle;
@@ -376,7 +377,13 @@ impl Worker {
         if let Err(e) = self.transmit(frame) {
             return self.respond(request_id, Err(e));
         }
-        if let Some(&code) = frame.data().first() {
+        // The answer to `00H` (read parameter) carries the code of the parameter's set
+        // command, not `00H` (manual 5.1.10).
+        let reply_code = match *command {
+            Command::ReadParam { code, .. } => Some(code),
+            _ => frame.data().first().copied(),
+        };
+        if let Some(code) = reply_code {
             self.pending.push(PendingRequest {
                 request_id,
                 id,
@@ -761,6 +768,32 @@ mod tests {
             .incoming
             .extend([Ok(other_motor), Ok(other_code), Ok(reply)]);
 
+        match f.wait_for(|e| matches!(e, WorkerEvent::Response { .. })) {
+            WorkerEvent::Response {
+                request_id: got,
+                result,
+            } => {
+                assert_eq!(got, request_id);
+                assert_eq!(result, Ok(reply));
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn read_param_request_matches_reply_by_parameter_code() {
+        let mut f = Fixture::connected("COM1");
+        let request_id = f.handle.request(
+            1,
+            Command::ReadParam {
+                code: 0x82,
+                sub: None,
+            },
+            Duration::from_secs(5),
+        );
+        f.wait_for(|e| matches!(e, WorkerEvent::FrameTx { .. }));
+        let reply = Frame::with_crc(1, &[0x82, 0x05]).expect("valid frame");
+        f.bus().incoming.push_back(Ok(reply));
         match f.wait_for(|e| matches!(e, WorkerEvent::Response { .. })) {
             WorkerEvent::Response {
                 request_id: got,

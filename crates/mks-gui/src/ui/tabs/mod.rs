@@ -7,6 +7,7 @@
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
+use crate::motion::MotionSettings;
 use crate::telemetry::MotorTelemetry;
 use crate::worker::{WorkerEvent, WorkerHandle};
 
@@ -77,12 +78,22 @@ pub struct TabContext<'a> {
     /// Live telemetry of the selected motor (position, speed, status, history), see
     /// [`crate::telemetry`].
     pub telemetry: &'a MotorTelemetry,
+    /// Persisted motion settings: soft speed limit, speed-mode and jog parameters (#9).
+    pub motion: &'a mut MotionSettings,
+    /// Set by a tab (see [`TabContext::request_emergency_stop`]); the application runs
+    /// the global emergency stop (`App::emergency_stop`) after the tab was shown.
+    pub emergency_stop_requested: bool,
 }
 
 impl TabContext<'_> {
     /// `true` while a transport is open; motion controls must be disabled otherwise.
     pub fn is_connected(&self) -> bool {
         self.connected
+    }
+
+    /// Requests the global emergency stop (all stop targets), as the STOP button does.
+    pub fn request_emergency_stop(&mut self) {
+        self.emergency_stop_requested = true;
     }
 }
 
@@ -100,7 +111,13 @@ pub struct Tabs {
 
 impl Tabs {
     /// Shows the selected tab.
+    ///
+    /// Tabs that must react to being hidden get a call every frame they are not shown:
+    /// the Control tab stops a running jog there (#9).
     pub fn show(&mut self, ui: &mut egui::Ui, tab: Tab, ctx: &mut TabContext<'_>) {
+        if tab != Tab::Control {
+            self.control.on_hidden(ctx);
+        }
         match tab {
             Tab::Control => self.control.ui(ui, ctx),
             Tab::Position => self.position.ui(ui, ctx),
@@ -115,6 +132,7 @@ impl Tabs {
     /// Forwards a worker event to the tabs that consume bus traffic (all tabs, also hidden
     /// ones). Placeholder tabs ignore it.
     pub fn on_event(&mut self, event: &WorkerEvent) {
+        self.control.on_event(event);
         self.can_log.on_event(event);
     }
 }
